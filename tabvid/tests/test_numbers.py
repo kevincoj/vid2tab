@@ -198,3 +198,71 @@ def test_readings_out_of_step_everywhere_are_one_warning_not_many(monkeypatch, t
 def test_a_real_gap_in_good_readings_is_still_warned(monkeypatch, tmp_path):
     facts, warnings = _numbered([1, 2, 3, 4, 9, 10, 11, 12, 13, 14], monkeypatch, tmp_path)
     assert len(warnings) == 1 and '4 measure(s) missing' in warnings[0]
+
+
+# A row-start number cut short by the clef (Dust in the Wind: 102 read as "10"; blind 4 video 1: 22 as "2").
+NOTE_TOP, TAB_TOP, FACE, SCALE = 100, 170, cv2.FONT_HERSHEY_SIMPLEX, .55
+
+
+def _ink_box(canvas):
+    ys, xs = np.nonzero(canvas < 128)
+    return [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1]
+
+
+def _text(text, x=14, y=86, size=(260, 300)):
+    canvas = np.full(size, 255, np.uint8)
+    cv2.putText(canvas, text, (x, y), FACE, SCALE, 0, 1, cv2.LINE_AA)
+    return canvas
+
+
+def _clef_row(tmp_path, measure, number):
+    """A row's first measure, header kept as printed: notation and TAB lines, a treble-clef-like glyph
+    (stroke through the notation staff, a curl rising into the number row) and the row-start number,
+    whose third digit (if any) lands on the curl. Its number box holds only the digits clear of it."""
+    image = _text(str(number))
+    for y in range(NOTE_TOP, NOTE_TOP + 50, 10):
+        image[y, 5:295] = 60
+    for y in range(TAB_TOP, TAB_TOP + 60, 12):
+        image[y, 5:295] = 60
+    cv2.line(image, (52, 66), (52, NOTE_TOP + 52), 0, 3)                   # clef: stroke...
+    cv2.ellipse(image, (48, 76), (6, 9), 0, 0, 360, 0, 2)                  # ...and its curl at the number row
+    cv2.ellipse(image, (52, NOTE_TOP + 30), (12, 16), 0, 0, 360, 0, 2)
+    cv2.imwrite(str(tmp_path / f'm{measure:03d}.png'), image)
+    box = _ink_box(_text(str(number)[:2]))
+    return {'measure': measure, 'row': measure, 'in_row': 1, 'image': f'm{measure:03d}.png', 'staff_x0': 10,
+            'staff_x1': 290, 'spacing': 12, 'staff_lines': [TAB_TOP + 12 * i for i in range(6)],
+            'notation_lines': [NOTE_TOP + 10 * i for i in range(5)], 'notation_spacing': 10,
+            'number_box': box, 'system_number': True, 'row_start_blocks': [box]}
+
+
+def _font():
+    """Templates of this test's digits (ink 0..1, GLYPH_H rows), as `harvest` would cut them."""
+    out = {}
+    for d in range(10):
+        b = _ink_box(_text(str(d)))
+        crop = 1 - _text(str(d))[b[1]:b[3], b[0]:b[2]].astype(np.float32) / 255
+        out[d] = cv2.resize(crop, (round(crop.shape[1] * numbers.GLYPH_H / crop.shape[0]), numbers.GLYPH_H),
+                            interpolation=cv2.INTER_AREA)
+    return {'test': out}
+
+
+def test_a_number_cut_short_by_the_clef_is_left_unread_not_misread(tmp_path, monkeypatch):
+    records = [_clef_row(tmp_path, m, n) for m, n in enumerate((22, 30, 38, 56, 302), 1)]
+    gray = {r['measure']: cv2.imread(str(tmp_path / r['image']), 0) for r in records}
+    assert numbers.cut_by_clef(records, gray) == {5}                       # only 302's "2" is on the clef
+    numbers.read_numbers(records, tmp_path, _font())
+    assert [r['number'] for r in records] == [22, 30, 38, 56, None]
+    assert records[4].get('number_cut') and not any(r.get('number_cut') for r in records[:4])
+    monkeypatch.setattr(numbers, 'cut_by_clef', lambda *a: set())         # without the check: misread
+    numbers.read_numbers(records, tmp_path, _font())
+    assert records[4]['number'] == 30                                   # "302" read as "30"
+
+
+def test_the_clef_check_needs_a_header_kept_as_printed_on_three_rows(tmp_path):
+    records = [_clef_row(tmp_path, m, n) for m, n in enumerate((22, 30, 38, 56, 302), 1)]
+    gray = {r['measure']: cv2.imread(str(tmp_path / r['image']), 0) for r in records}
+    assert numbers.cut_by_clef(records[2:], gray) == {5}
+    assert numbers.cut_by_clef(records[3:], gray) == set()                 # two rows: no clef to learn
+    for r in records:
+        r['lead_blocks'] = r.pop('row_start_blocks')                       # header cut off: music follows
+    assert numbers.cut_by_clef(records, gray) == set()

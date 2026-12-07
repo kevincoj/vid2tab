@@ -36,7 +36,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .staff import blank_staff, find_staff, is_final
+from .staff import _full_height_columns, blank_staff, find_barline, find_staff, is_final
 
 INK = 150
 PALE = 10            # annotation blocks include ink this many gray levels darker than the paper
@@ -51,6 +51,7 @@ SEAM_MATCH = .05     # ...and at most this share of their staff ink differs
 WIDE = 1.6           # warn (possible missing barline) when over 1.6x the video's median measure width
 WIDE_AROUND = 10      # a full-height stroke that failed the barline rule inside a wide measure is looked for
 WIDE_ENDS = 2         # with this many spacings of staff around it, this many spacings clear of its ends
+WIDE_NEIGHBOURS = 1.7  # also a candidate: at least this many times as wide as the measures before and after it
 CORE_PAD = 2         # the straight-cut band is the staff (top to bottom line) plus this many pixels
 NEAR = 1.5           # within this many spacings of the staff (ties, measure numbers): join glyphs sideways only
 BLOCK_JOIN = .6      # ink closer than this many spacings joins one block (chord name + diagram)
@@ -140,15 +141,20 @@ def join_slivers(cuts, gray, lines, spacing, opening=False, clef=0):
     them holds only glyphs as tall as a time signature. It belongs to the next measure. So does an
     `opening` stretch (before the row's first barline, no opening barline) holding no notes, however
     wide: a clef, key and time signature before a `||:` (blind 4 video 3). `clef`: px at the start of
-    the opening stretch holding a TAB clef left as printed (notation header kept), not notes.
+    the opening stretch holding a TAB clef left as printed (notation header kept), not notes. With an
+    opening barline (a system line), a header kept as printed can stand alone before a `||:`: a first
+    cut ending at a double barline, under `clef` + SLIVER spacings wide and holding no notes past the
+    clef, is joined too (Dust in the Wind: system line, clef, `||:` 4.2-4.4 spacings in).
     """
     from .structure import holds_notes, staff_ink
     out, start, joined = [], None, 0
     for k, (x0, x1, ending) in enumerate(cuts):
         x0 = x0 if start is None else start
         start = None
-        skip = clef if k == 0 and opening else 0
-        if k + 1 < len(cuts) and (x1 - x0 < SLIVER * spacing or (k == 0 and opening)) and \
+        header = k == 0 and not opening and clef and ending and len(ending.get('strokes') or ()) >= 2 \
+            and x1 - x0 < clef + SLIVER * spacing
+        skip = clef if k == 0 and (opening or header) else 0
+        if k + 1 < len(cuts) and (x1 - x0 < SLIVER * spacing or (k == 0 and opening) or header) and \
                 not holds_notes(staff_ink(gray, lines, min(x1, x0 + skip), x1), spacing):
             start, joined = x0, joined + 1
             continue
@@ -221,12 +227,31 @@ def rejected_strokes(image_bgr, x0, x1, spacing):
             if reason != 'gap inside staff' and x0 + WIDE_ENDS * spacing < x + lo < x1 - WIDE_ENDS * spacing]
 
 
+def passing_strokes(row, x0, x1):
+    """x of full-height strokes inside the measure [x0, x1) (WIDE_ENDS spacings clear of its ends) that pass the
+    barline rule but are not one of the row's barlines: a barline the staff finder never tested (Blues lesson: a
+    strip window that found no staff lost the barline between Gdim/A# and G#dim/B; two bars, one measure)."""
+    lines, spacing = tuple(row['staff_lines']), row['spacing']
+    known = [(b['left'], b['right']) for b in row['barlines']]
+    found = []
+    for x in _full_height_columns(row['gray'], lines):
+        if x0 + WIDE_ENDS * spacing < x < x1 - WIDE_ENDS * spacing \
+                and all(x < left - spacing or x > right + spacing for left, right in known) \
+                and find_barline(row['gray'], x, lines, spacing)[1] is None \
+                and not (found and x - found[-1] <= spacing / 2):          # one stroke, several columns
+            found.append(x)
+    return found
+
+
 def wide_measures(records, rows, proven=(), numbered=False):
     """Measures over WIDE x the video's median width, sorted into
     (signed, width only, one measure by its numbers, quiet); signed = [(record, why)].
     Long measures are common (a change of time signature, a run of short notes), so:
     - signed: a second sign of a missing barline: a full-height stroke inside it that failed the
-      barline rule, or a second measure number. Always warned, one warning each.
+      barline rule, one that passes it but is not one of the row's barlines (passing_strokes; not for a
+      measure that is a whole row: "no barlines to cut at" already says so), or a second measure number.
+      Always warned, one warning each. A measure WIDE_NEIGHBOURS x as wide as the measures before and after
+      it is looked at too, but only warned with a passing stroke (else as before: not wide, nothing said).
     - width only: also over WIDE x the median of the other measures of its own row (a row of
       long measures is just a dense page). Warned together, in one warning.
     - by its numbers: the next measure carries the next number (`proven`).
@@ -234,20 +259,30 @@ def wide_measures(records, rows, proven=(), numbered=False):
       holds no second number, as a measure with a missed barline would."""
     typical = float(np.median([r['staff_x1'] - r['staff_x0'] for r in records]))
     images = {row['row']: row['image_bgr'] for row in rows}
+    by_row = {row['row']: row for row in rows}
+    widths = [r['staff_x1'] - r['staff_x0'] for r in records]
+    alone = {row: sum(r['row'] == row for r in records) == 1 for row in by_row}
     signed, width_only, by_numbers, quiet = [], [], [], []
-    for record in records:
-        width = record['staff_x1'] - record['staff_x0']
+    for k, record in enumerate(records):
+        width = widths[k]
+        x0 = record['row_x0'] + record['staff_x0']
         if width <= WIDE * typical:
+            if 0 < k < len(records) - 1 and width >= WIDE_NEIGHBOURS * max(widths[k - 1], widths[k + 1]) \
+                    and record['measure'] not in proven and not alone[record['row']]:
+                passing = passing_strokes(by_row[record['row']], x0, x0 + width)
+                if passing:
+                    signed.append((record, _passing_why(passing, x0)))
             continue
         if record['measure'] in proven:
             by_numbers.append(record['measure'])
             continue
-        x0 = record['row_x0'] + record['staff_x0']
         strokes = rejected_strokes(images[record['row']], x0, x0 + width, record['spacing'])
         others = [r['staff_x1'] - r['staff_x0'] for r in records if r['row'] == record['row'] and r is not record]
         if strokes:
             signed.append((record, 'a full-height stroke ' + ', '.join(f'{round(x - x0)}px' for x in strokes) +
                            ' into it failed the barline rule'))
+        elif not alone[record['row']] and (passing := passing_strokes(by_row[record['row']], x0, x0 + width)):
+            signed.append((record, _passing_why(passing, x0)))
         elif record.get('extra_blocks'):
             signed.append((record, 'it holds a second measure number'))
         elif numbered or (others and width <= WIDE * float(np.median(others))) or record is records[-1]:
@@ -255,6 +290,11 @@ def wide_measures(records, rows, proven=(), numbered=False):
         else:
             width_only.append(record)
     return signed, width_only, by_numbers, quiet
+
+
+def _passing_why(strokes, x0):
+    return ('a full-height stroke ' + ', '.join(f'{round(x - x0)}px' for x in strokes) +
+            ' into it passes the barline rule but was not found as a barline')
 
 
 def find_clef(rows):
@@ -1090,11 +1130,14 @@ def build_measures(run_dir, report, layout='as played'):
     from .numbers import NUMBERED_VIDEO
     numbered = 'number_row' in number_facts and number_facts.get('numbered_share', 0) >= NUMBERED_VIDEO
     signed, width_only, wide_but_numbered, wide_quiet = wide_measures(records, rows, proven, numbered)
+    widths = [r['staff_x1'] - r['staff_x0'] for r in records]
     for record, why in signed:
         record['notes'].append('wide: possible missing barline')
-        report.warn('measures', f"measure {record['measure']} (row {record['row']}) is "
-                    f"{record['staff_x1'] - record['staff_x0']}px wide vs a typical {typical:.0f}px and {why}: "
-                    'a barline inside it was probably missed. Kept as one measure.')
+        k, width = records.index(record), record['staff_x1'] - record['staff_x0']
+        size = (f'vs a typical {typical:.0f}px' if width > WIDE * typical else   # else: wide for its neighbours only
+                f'{width / max(widths[k - 1], widths[k + 1]):.1f}x the measures before and after it')
+        report.warn('measures', f"measure {record['measure']} (row {record['row']}) is {width}px wide {size} and "
+                    f'{why}: a barline inside it was probably missed. Kept as one measure.')
     for record in width_only:
         record['notes'].append('wide: possible missing barline')
     if width_only:

@@ -54,6 +54,12 @@ ACCEPT = .70           # best template score for a glyph...
 MARGIN = .08           # ...and its lead over the next digit
 UNRELIABLE = 5         # this many sequence problems, with under AGREE of the readings in step with the measure
 AGREE = .25            # order, means the digits are misread (not that measures are wrong): one warning instead
+CLEF_INK = 150         # a row-start number cut short by the clef (header kept as printed): dark ink...
+CLEF_SIDE = 8          # ...in a window this many TAB spacings wide from a spacing before the staff start,
+CLEF_ABOVE = 4         # ...and this many notation spacings above the notation staff, compared with the clef
+CLEF_TOLERANCE = 2     # ...of the video (the ink most rows share there), within this many px...
+CLEF_REACH = .8        # ...in a band this many number heights wide right of the number box: more than
+CLEF_EXTRA = .02       # ...this times the number height squared of ink no other row has there
 
 
 def _digit_shaped(box, spacing):
@@ -240,18 +246,58 @@ def _read_parts(parts, font):
     return int(digits), round(worst, 2)
 
 
+def cut_by_clef(numbered, gray):
+    """Measures whose row-start number is cut short by the clef: a header kept as printed (notation), a
+    number's last digit touching the treble clef, which touches the staff, so the digit is part of the
+    staff and the number block stops before it (Dust in the Wind: 102 read as "10"; blind 4 video 1: 22
+    read as "2"). The clef is the same glyph on every row: the video's clef is the ink at least half of the
+    rows share at the row start (each row's own number box left out), aligned on the staff start and the
+    notation staff's top line. A digit-sized amount of other ink right after the number box is the rest of
+    the number. Needs 3 such rows."""
+    lead = [r for r in numbered if r['in_row'] == 1 and r.get('notation_lines') and 'row_start_blocks' in r]
+    if len(lead) < 3:
+        return set()
+    spacing = float(np.median([r['spacing'] for r in lead]))
+    width = round(CLEF_SIDE * spacing)
+    height = round(CLEF_ABOVE * float(np.median([r['notation_spacing'] for r in lead])))
+    masks = []
+    for r in lead:
+        image, b = gray[r['measure']], r['number_box']
+        x0, y1 = round(r['staff_x0'] - spacing), round(r['notation_lines'][0])
+        y0 = y1 - height
+        canvas = np.zeros((height, width), bool)
+        sub = image[max(0, y0):max(0, y1), max(0, x0):max(0, x0 + width)] < CLEF_INK
+        canvas[height - sub.shape[0]:, max(0, x0) - x0:max(0, x0) - x0 + sub.shape[1]] = sub
+        box = (b[0] - x0, b[1] - y0, b[2] - x0, b[3] - y0)
+        canvas[max(0, box[1] - 1):max(0, box[3] + 1), max(0, box[0] - 1):max(0, box[2] + 1)] = False
+        masks.append((r, canvas, box))
+    clef = np.mean([m for _, m, _ in masks], axis=0) >= .5
+    size = 2 * CLEF_TOLERANCE + 1
+    clef = cv2.dilate(clef.astype(np.uint8), np.ones((size, size), np.uint8)).astype(bool)
+    cut = set()
+    for r, canvas, (bx0, by0, bx1, by1) in masks:
+        tall = by1 - by0
+        band = (canvas & ~clef)[max(0, by0):max(0, by1), max(0, bx1 - 1):max(0, bx1 + round(CLEF_REACH * tall))]
+        if band.sum() > CLEF_EXTRA * tall ** 2:
+            cut.add(r['measure'])
+    return cut
+
+
 def read_numbers(records, run_dir, fonts):
     """Set `number`, `number_score` on each record (and `second_number` for a second block that
     reads as a number). Returns (font name or None, [(record, box, reading, score)] for the debug)."""
     for r in records:
         r['number'], r['number_score'] = None, None
+        r.pop('number_cut', None)
     numbered = [r for r in records if r.get('number_box')]
     if not fonts or len(numbered) < (MIN_SYSTEM_NUMBERS if all(r.get('system_number') for r in numbered)
                                      else MIN_NUMBERED):
         return None, []
     gray = {r['measure']: cv2.imread(str(run_dir / r['image']), cv2.IMREAD_GRAYSCALE) for r in records}
     paper, ink, height = video_ink([gray[r['measure']] for r in numbered], [r['number_box'] for r in numbered])
-    windows = {r['measure']: ink_window(gray[r['measure']], r['number_box'], paper, ink, height) for r in numbered}
+    cut = cut_by_clef(numbered, gray)          # left unread: its block holds only the first digits
+    windows = {r['measure']: ink_window(gray[r['measure']], r['number_box'], paper, ink, height) for r in numbered
+               if r['measure'] not in cut}
     # One font per video: the one that reads the most blocks (then the higher total score).
     tallies = {}
     for name, font in fonts.items():
@@ -260,6 +306,10 @@ def read_numbers(records, run_dir, fonts):
     font = max(tallies, key=tallies.get)
     shown = []
     for r in numbered:
+        if r['measure'] in cut:
+            r['number_cut'] = True
+            shown.append((r, r['number_box'], None, None))
+            continue
         r['number'], r['number_score'] = read_window(*windows[r['measure']], fonts[font])
         shown.append((r, r['number_box'], r['number'], r['number_score']))
     for r in records:
@@ -368,6 +418,8 @@ def check(records, report, run_dir=None, fonts=None):
     facts.update(font=font, numbers_read=f'{len(read)} of {len(numbered)} numbered measures '
                  f'({values[0]}..{values[-1]} in playback order)',
                  numbers_unread=[r['measure'] for r in numbered if r.get('number') is None] or 'none',
+                 **({'numbers_cut_by_clef': cut} if (cut := [r['measure'] for r in numbered if r.get('number_cut')])
+                    else {}),
                  misreads=[f'm{m} read {n}' for m, n in misreads] or 'none',
                  printed_last=max(values), sequence='consistent' if not problems else f'{len(problems)} problem(s)')
     pairs = len(read) - len(misreads) - 1

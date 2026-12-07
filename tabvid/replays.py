@@ -8,8 +8,9 @@ A row replays an earlier row when
   tolerance) differs from the earlier row's in at most ROW_MATCH of it, with no difference the size of
   a digit (BLOB: colour fringes along a thick barline or the crop edge are thin strips), and
 - its printed measure numbers are found and match the earlier row's: the same measures carry a number,
-  each number's ink is the same (NUMBER_MATCH), at least one is read in both rows, and where both are
-  read they read the same. Numbers found but none read: not confirmed, kept (warned).
+  each number's ink is the same (NUMBER_MATCH), and where both are read they read the same. Reading is
+  not needed: the same number ink at the same measures is stronger evidence than a reading, and a
+  written-out repeat fails it (its digits differ, in the number boxes and as digit-sized differences).
 A replayed row with no number of its own (the opening page: measure 1 has none) is dropped only when it is
 the opening row again, or when the row right after it is a dropped replay of the row after its original.
 Rows that match closely (up to PARTIAL) with matching numbers, but not exactly, are kept and warned.
@@ -23,6 +24,7 @@ The choice is saved per run (config.json "layout") and reused on re-runs.
 """
 import json
 from pathlib import Path
+import shutil
 
 import cv2
 import numpy as np
@@ -74,8 +76,8 @@ def digit_blobs(a, b, spacing):
 
 def _numbers_match(old, new, run_dir):
     """'none' (neither row prints a number), 'match' (the same measures carry one, each with the same ink
-    and, if both read, the same value; at least one read in both), 'unread' (the same ink, none read in
-    both) or 'differ'."""
+    and, if both read, the same value; at least one read in both), 'ink' (the same ink, none read in
+    both: just as much a match) or 'differ'."""
     pairs = [(a, b) for a, b in zip(old, new) if a.get('number_box') or b.get('number_box')]
     if not pairs:
         return 'none'
@@ -99,7 +101,7 @@ def _numbers_match(old, new, run_dir):
         h, w = min(i.shape[0] for i in inks), min(i.shape[1] for i in inks)
         if mismatch(inks[0][:h, :w], inks[1][:h, :w]) > NUMBER_MATCH:
             return 'differ'
-    return 'match' if read else 'unread'
+    return 'match' if read else 'ink'
 
 
 def choose_layout(run_dir, given=None):
@@ -117,9 +119,9 @@ def choose_layout(run_dir, given=None):
 def find(rows, records, run_dir, numbered_video):
     """Find the replays. Returns {'drop': [(row, original row)], 'partial': [(row, original, mismatch)],
     'unnumbered': [(row, original)] exact repeats with no numbers to confirm them (not dropped),
-    'unread': [(row, original)] exact repeats whose numbers are found but not read (not dropped),
+    'by_ink': [(row, original)] dropped replays whose numbers were matched by their ink, none read,
     'other_numbers': [(row, original)] same music, other printed numbers (written-out repeats)}."""
-    found = {'drop': [], 'partial': [], 'unnumbered': [], 'unread': [], 'other_numbers': []}
+    found = {'drop': [], 'partial': [], 'unnumbered': [], 'by_ink': [], 'other_numbers': []}
     by_row = {}
     for r in records:
         by_row.setdefault(r['row'], []).append(r)
@@ -131,7 +133,7 @@ def find(rows, records, run_dir, numbered_video):
         image = cv2.imread(str(Path(run_dir) / row['image']))
         inks[row['row']] = black_ink(image, list(row['staff_lines']) + list(row.get('notation_lines') or []))
     first = rows[0]['row']
-    exact, original = {}, {}
+    exact, original, by_ink = {}, {}, set()
     for j, row in enumerate(rows):
         best = None
         for earlier in rows[:j]:
@@ -150,16 +152,15 @@ def find(rows, records, run_dir, numbered_video):
         old = original.get(old, old)              # a replay of a replay: name the first showing
         numbers = _numbers_match(by_row[old], by_row[row['row']], run_dir) if numbered_video else 'none'
         if not same:
-            if numbers == 'match':
+            if numbers in ('match', 'ink'):
                 found['partial'].append((row['row'], old, round(share, 3)))
         elif numbers == 'differ':
             found['other_numbers'].append((row['row'], old))
-        elif numbers == 'unread':
-            found['unread'].append((row['row'], old))
-            original[row['row']] = old
         else:
-            exact[row['row']] = (old, numbers == 'match')
+            exact[row['row']] = (old, numbers in ('match', 'ink'))
             original[row['row']] = old
+            if numbers == 'ink':
+                by_ink.add(row['row'])
     order = [row['row'] for row in rows]
     dropped = {}
     for k in range(len(order) - 1, -1, -1):        # backwards: an unnumbered row leans on the one after it
@@ -178,6 +179,7 @@ def find(rows, records, run_dir, numbered_video):
         elif not numbered:
             found['unnumbered'].append((name, old))
     found['drop'] = sorted(dropped.items())
+    found['by_ink'] = [p for p in found['drop'] if p[0] in by_ink]
     found['unnumbered'].sort()
     return found
 
@@ -213,6 +215,11 @@ def apply(rows, records, run_dir, report, layout, numbers_read):
     """Find replays and, as written, drop them (measures renumbered, images renamed). `numbers_read`
     reads the printed numbers into the records (number_box, number) and returns the number facts.
     Returns the facts for the report. Saves replays.json (see save) in every case."""
+    replayed_path = Path(run_dir) / 'measures-replayed.json'
+    replayed_dir = Path(run_dir) / 'measures-replayed'
+    replayed_path.unlink(missing_ok=True)
+    if replayed_dir.exists():
+        shutil.rmtree(replayed_dir)
     save(run_dir, layout, [], [])
     if any(row.get('scroll') for row in rows):
         if layout == AS_WRITTEN:
@@ -233,8 +240,8 @@ def apply(rows, records, run_dir, report, layout, numbers_read):
         facts['replays'] = describe(found['drop'], rows, by_row)
     if found['unnumbered']:
         facts['replays_without_numbers'] = describe(found['unnumbered'], rows, by_row)
-    if found['unread']:
-        facts['replays_numbers_not_read'] = describe(found['unread'], rows, by_row)
+    if found.get('by_ink'):
+        facts['replays_numbers_matched_by_ink'] = describe(found['by_ink'], rows, by_row)
     if found['other_numbers']:
         facts['same_music_other_numbers'] = describe(found['other_numbers'], rows, by_row)
     if found['partial']:
@@ -245,14 +252,11 @@ def apply(rows, records, run_dir, report, layout, numbers_read):
                         'score has repeat or D.C./D.S. markings (each replayed page is then printed once).')
         return facts
     if not numbered_video:
-        if found['unnumbered'] or found['unread']:
-            shown = '; '.join(facts[k] for k in ('replays_without_numbers', 'replays_numbers_not_read') if k in facts)
+        if found['unnumbered']:
+            shown = facts['replays_without_numbers']
             report.warn('measures', f'as written: pages are shown again ({shown}), but no measure numbers are read '
                         'in this video to confirm they are replays, so the sheet is as played.')
         return facts
-    if found['unread']:
-        report.warn('measures', f"as written: {facts['replays_numbers_not_read']} show a page again, but its "
-                    'measure numbers could not be read to confirm it; kept.')
     if found['unnumbered']:
         report.warn('measures', f"as written: {facts['replays_without_numbers']} show a page again without a "
                     'printed measure number to confirm it; kept.')
@@ -261,6 +265,19 @@ def apply(rows, records, run_dir, report, layout, numbers_read):
                     f'with the same measure numbers, but not exactly ({share:.1%} of the ink differs); kept.')
     if found['drop']:
         dropped = {r['measure'] for n, _ in found['drop'] for r in by_row[n]}
+        saved = []
+        kept_count = len(records) - len(dropped)
+        for row, original in found['drop']:
+            for record in by_row[row]:
+                if 'image' not in record:  # A record without a cut has no image to keep.
+                    continue
+                image = f"measures-replayed/r{row:02d}-m{record['in_row']:02d}.png"
+                replayed_dir.mkdir(exist_ok=True)
+                shutil.copyfile(Path(run_dir) / record['image'], Path(run_dir) / image)
+                saved.append(dict(record, measure=kept_count + len(saved) + 1,
+                                  image=image, replay_of=original))
+        if saved:
+            replayed_path.write_text(json.dumps(saved, indent=1) + '\n')
         drop_measures(records, dropped, run_dir)
         report.warn('measures', f"as written: replayed pages printed once: {facts['replays']} (the same image, "
                     f'measure numbers included); {len(dropped)} measures dropped.')

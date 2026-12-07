@@ -41,11 +41,11 @@ def _error_pdf(run_dir, report, stage, number, error, title=None, artist=None):
     return pdf
 
 
-def _sheet(run_dir, report, title=None, artist=None):
+def _sheet(run_dir, report, title=None, artist=None, records=None):
     """Stage 5. Any failure still leaves a one-page PDF with the error, and a warning."""
     from .sheet import build_sheet
     try:
-        return build_sheet(run_dir, report, title, artist=artist)
+        return build_sheet(run_dir, report, title, artist=artist, records=records)
     except Exception as error:  # always produce a PDF
         return _error_pdf(run_dir, report, 'sheet', 5, error, title, artist)
 
@@ -103,9 +103,11 @@ def run(source, run_dir, fps, until, recrop=False, accept_guess=False, title=Non
             return report
         if until == 'measures':
             return report
+        from .edits import apply_file
+        records = apply_file(run_dir, report)
         _stage('sheet')
         _stage('sheet')
-        pdf = _sheet(run_dir, report, title, artist)
+        pdf = _sheet(run_dir, report, title, artist, records=records)
         print(f'PDF: {pdf}')
     finally:
         report.write()

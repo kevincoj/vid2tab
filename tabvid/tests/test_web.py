@@ -2,6 +2,7 @@
 
 A real server on a free port, with sheet folders made by hand (no pipeline run)."""
 import http.client
+import os
 import json
 import threading
 
@@ -36,6 +37,8 @@ def make_sheet(sheets, name='song', title='My Song', artist='Someone', warnings=
 
 @pytest.fixture
 def server(tmp_path):
+    if os.environ.get('DELEGATE_IN_CODEX'):
+        pytest.skip('no local ports in the Codex sandbox')
     srv, app = make_server(tmp_path / 'sheets', port=0)
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
@@ -187,6 +190,8 @@ print(f'PDF: {folder / (title + ".pdf")}')
 
 @pytest.fixture
 def stub_server(tmp_path, monkeypatch):
+    if os.environ.get('DELEGATE_IN_CODEX'):
+        pytest.skip('no local ports in the Codex sandbox')
     import sys
     from pathlib import Path
     script = tmp_path / 'stub.py'

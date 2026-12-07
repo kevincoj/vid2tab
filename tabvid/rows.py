@@ -20,6 +20,7 @@
    views are stitched into strips, which become the rows stage 4 cuts (rows/, rows.json).
    A page-switching video's rows are written as they are.
 """
+import copy
 from dataclasses import dataclass, field
 import json
 
@@ -27,8 +28,8 @@ import cv2
 import numpy as np
 
 from . import scroll
-from .staff import (blank_staff, extension_limit, find_staff, find_staves, near_limit, notation_staff, shows_staff,
-                    staff_gaps, unread_lines)
+from .staff import (blank_staff, extension_limit, find_staff, find_staves, known_staff, near_limit, notation_staff,
+                    shows_staff, staff_gaps, unread_lines)
 from .vendor.same_row import same_row
 
 FADE = 20          # drop a frame whose ink is this many gray levels lighter than the row's typical frame
@@ -70,6 +71,7 @@ class View:
     staff: object            # staff.Staff or None (the lowest staff)
     dropped: str = ''        # reason, empty if kept
     staves: tuple = ()       # every TAB staff in the frame, top to bottom (staff.find_staves)
+    known: bool = False      # staff read with the video's established staff (scrolling: staff.known_staff)
 
     # same_row() reads these three attributes
     @property
@@ -238,8 +240,12 @@ def clean_merged(rgb, staff, masks):
     return out, int(tinted.sum())
 
 
-def group_rows(frames, box, fps, masks=(), inverted=False):
+def group_rows(frames, box, fps, masks=(), inverted=False, known=None):
     """(rows, indices of frames with no staff, indices of fade frames, stacked).
+
+    known: (staff lines, spacing, first, last) of a scrolling video's established staff: a frame between
+    frames `first` and `last` (the first and last with a staff) where no staff is found is tried with it
+    (staff.known_staff: its lines broken by stacked digits); such views are marked `known`.
 
     stacked: (on, frames showing two or more staves). Stacked staves (STACKED_SHARE of the frames
     with a staff show two or more TAB staves) are decided once per video; a row is then a page, and
@@ -255,7 +261,11 @@ def group_rows(frames, box, fps, masks=(), inverted=False):
     for index, path in enumerate(frames):
         rgb = load_crop(path, box, masks, inverted)
         staves = tuple(find_staves(rgb))
-        view = View(index, index / fps, rgb, staves[-1] if staves else None, staves=staves)
+        recovered = False
+        if not staves and known and known[2] < index < known[3]:
+            staff = known_staff(rgb, known[0], known[1])
+            staves, recovered = ((staff,), True) if staff else ((), False)
+        view = View(index, index / fps, rgb, staves[-1] if staves else None, staves=staves, known=recovered)
         if view.staff is None:
             no_staff.append(index)
         else:
@@ -559,9 +569,15 @@ def _merge_same_views(rows, merged, masks):
     return out_rows, out_merged, joined, covers
 
 
-def build_rows(frames, box, fps, run_dir, report, masks=(), inverted=False):
+def build_rows(frames, box, fps, run_dir, report, masks=(), inverted=False, known=None):
+    """Stage 3. A scrolling video with frames where no staff was found between its first and last frames
+    with a staff is built a second time, those frames tried with its established staff (`known`: the
+    median staff lines and spacing of the frames with a staff; staff.known_staff). Only if any frame then
+    has a staff; the report is put back as it was before the first pass."""
+    saved = (copy.deepcopy(report.stages), list(report.warnings)) if known is None else None
+    masks_given = masks
     masks = overlay_masks(frames, box, crop_masks(box, masks), inverted)
-    rows, no_staff, fading, (stacked, multi) = group_rows(frames, box, fps, masks, inverted)
+    rows, no_staff, fading, (stacked, multi) = group_rows(frames, box, fps, masks, inverted, known)
     if multi:
         staffed_count = sum(len(r.staffed) for r in rows) + len(fading)
         report.stage('rows', staves_per_frame=f'2 or more in {len(multi)} of {staffed_count} frames with a staff',
@@ -641,7 +657,16 @@ def build_rows(frames, box, fps, run_dir, report, masks=(), inverted=False):
                               float(np.median([staff.spacing for _, staff in merged])),
                               np.median([staff.lines for _, staff in merged], axis=0))
     scrolls, joins, held = scroll.vote(voters, report, zone)
+    if scrolls and not stacked and known is None:
+        shown = [v.index for row in rows for v in row.staffed]
+        lines = tuple(float(y) for y in np.median([v.staff.lines for row in rows for v in row.staffed], axis=0))
+        again = (lines, spacing, min(shown), max(shown))
+        if any(min(shown) < i < max(shown) and known_staff(load_crop(frames[i], box, masks, inverted), *again[:2])
+               for i in no_staff):
+            report.stages, report.warnings = saved
+            return build_rows(frames, box, fps, run_dir, report, masks_given, inverted, again)
     report.stage('rows', pinned_header_px=zone if scrolls else f'{zone} (not used: page-switching)')
+    recovered = sorted(v.index for row in rows for v in row.views if v.known)
 
     pages, voted = None, merged
     if stacked:
@@ -716,6 +741,7 @@ def build_rows(frames, box, fps, run_dir, report, masks=(), inverted=False):
         report.stage('rows', **{f'dropped: {reason}': indices})
     report.stage('rows', staff_after_last_measure=_ranges(after_end, fps, len(frames)) or 'none',
                  frames_without_staff=_ranges(no_staff, fps, len(frames)) or 'none',
+                 **({'frames_read_with_the_videos_staff': _ranges(recovered, fps, len(frames))} if recovered else {}),
                  frames_fading=_ranges(fading, fps, len(frames)) or 'none',
                  tinted_staff_pixels_set_to_darkest_channel=retinted,
                  mask_boxes=[list(m[:4]) for m in masks] or 'none',
@@ -941,7 +967,7 @@ def _stitch(run_dir, views, merged, joins, held, report, masks=(), zone=0):
     for k, strip in enumerate(strips, 1):
         label = f'row-{k:02d}'
         cv2.imwrite(str(run_dir / 'rows' / f'{label}.png'), cv2.cvtColor(strip.rgb, cv2.COLOR_RGB2BGR))
-        staff = scroll.strip_staff(strip, by_number, find_staff)
+        staff = scroll.strip_staff(strip, by_number, find_staff, known_staff)
         if staff is None:
             report.warn('rows', f'strip {k}: no staff found on the stitched strip; it is skipped.')
             continue

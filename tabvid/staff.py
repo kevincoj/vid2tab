@@ -474,15 +474,48 @@ def _find_staff(rgb, systems):
     if strip:
         candidates = strip[-1]
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-    xs = _merge_candidates([c.x for c in candidates], _full_height_columns(gray, staff.lines), staff.spacing)
+    return _with_barlines(gray, tuple(staff.lines), staff.spacing, [c.x for c in candidates])
+
+
+def _with_barlines(gray, lines, spacing, candidates):
+    """The Staff with its barlines: detector candidates and our own full-height strokes, each judged by
+    the barline rule."""
+    xs = _merge_candidates(candidates, _full_height_columns(gray, lines), spacing)
     barlines, rejected = [], []
     for x in xs:
-        bar, reason = find_barline(gray, x, staff.lines, staff.spacing)
+        bar, reason = find_barline(gray, x, lines, spacing)
         if reason:
             rejected.append((x, reason))
-        elif not barlines or bar.left > barlines[-1].right + staff.spacing / 2:  # same barline seen twice
+        elif not barlines or bar.left > barlines[-1].right + spacing / 2:  # same barline seen twice
             barlines.append(bar)
-    return Staff(tuple(staff.lines), staff.spacing, tuple(barlines), tuple(rejected))
+    return Staff(tuple(lines), spacing, tuple(barlines), tuple(rejected))
+
+
+KNOWN_LINES = 3     # established staff (scrolling only): at least this many of its lines found as long lines...
+KNOWN_SHOWN = .25   # ...and each other line still dark (KNOWN_DARK under the paper) over this share of the width
+KNOWN_DARK = 40
+
+
+def known_staff(rgb, lines, spacing):
+    """A frame where no staff was found, read with the video's established staff (scrolling videos, where
+    the staff stays at one height: rows.build_rows). Chord digits stacked on the top lines across most of
+    a page break those lines into pieces too short for the finder (the Blues lesson, frames 147-166: lines
+    1-3 cover 0-14% of the width, 20% needed). Accepted only if at least KNOWN_LINES of the staff's lines
+    are found where the video has them (the finder's long lines, within max(1.5 px, .1 spacing)) and every
+    other line is still there, broken (dark over KNOWN_SHOWN of the width). A title card, a transition or
+    a blank frame shows no such lines: still no staff. Barlines as usual (the barline rule)."""
+    centres = _line_centres(rgb)
+    tol = max(1.5, .1 * spacing)
+    found = [y for y in lines if any(abs(y - c) <= tol for c in centres)]
+    if len(found) < KNOWN_LINES:
+        return None
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    paper = float(np.median(gray))
+    for y in lines:
+        band = gray[max(0, round(y) - 1):max(0, round(y) + 2)]
+        if y not in found and (not band.size or (band.min(axis=0) < paper - KNOWN_DARK).mean() < KNOWN_SHOWN):
+            return None
+    return _with_barlines(gray, tuple(float(y) for y in lines), float(spacing), [])
 
 
 UNREAD_LINES = 4    # a frame with no staff found that shows this many long horizontal lines...

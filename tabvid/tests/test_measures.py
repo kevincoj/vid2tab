@@ -208,7 +208,9 @@ def wide_case(stroke=None, extra_blocks=()):
         img = row_image(clef=False, width=1200 if number == 4 else 780)
         if number == 4 and stroke:
             img[TOP - stroke:LINES[-1] + 1, 790:792] = 20        # a barline with ink running on above it
-        rows.append({'row': number, 'image_bgr': img})
+        rows.append({'row': number, 'image_bgr': img, 'gray': cv2.cvtColor(img, cv2.COLOR_BGR2GRAY),
+                     'staff_lines': LINES, 'spacing': SP,
+                     'barlines': [{'left': x, 'right': x + 1} for x in (20, 400, img.shape[1] - 22)]})
         for x0, x1 in ((20, 400), (400, img.shape[1] - 20)):
             records.append({'measure': len(records) + 1, 'row': number, 'row_x0': x0, 'staff_x0': 0,
                             'staff_x1': x1 - x0, 'spacing': SP, 'notes': []})
@@ -336,6 +338,56 @@ def test_a_kept_tab_clef_is_not_a_note_in_the_opening_stretch():
     joined, count = measures.join_slivers(cuts, gray, LINES, SP, opening=True,
                                           clef=round(measures.CLEF_MAX * SP))
     assert count == 1 and [(x0, x1) for x0, x1, _ in joined] == [(20, 402), (402, 880)]
+
+
+def double(x):
+    """A thick + thin barline (`||:`) ending at x + 1."""
+    return {'x': x - 2.5, 'left': x - 6, 'right': x + 1, 'strokes': [[x - 6, x - 3, x - 4.5], [x, x + 1, x + .5]]}
+
+
+def test_a_kept_header_standing_alone_before_a_start_repeat_joins_the_first_measure():
+    """Dust in the Wind (notation mode, header kept as printed): the row opens with a system line, then
+    the clef, then `||:` 4.4 spacings in. The stretch between them holds no notes past the clef, so it
+    is not a measure (it was a 119 px measure carrying the row's number): it joins bar 1 of the row."""
+    gray = cv2.cvtColor(row_image(clef=True, opening=True, width=900), cv2.COLOR_BGR2GRAY)
+    gray[TOP + 1:LINES[-1], 75:110] = 245                                  # nothing between clef and ||:
+    for y in LINES:
+        gray[y, 20:110] = 60
+    gray[TOP:LINES[-1] + 1, 102:105] = 20                                  # thick stroke
+    gray[TOP:LINES[-1] + 1, 108:110] = 20                                  # thin stroke
+    clef = round(measures.CLEF_MAX * SP)
+    cuts = [(20, 110, double(109)), (110, 402, bar(400)), (402, 880, bar(878))]
+    assert 90 > measures.SLIVER * SP                                        # too wide to be a sliver
+    assert measures.join_slivers(cuts, gray, LINES, SP) == (cuts, 0)       # TAB-only or header cut: no change
+    joined, count = measures.join_slivers(cuts, gray, LINES, SP, clef=clef)
+    assert count == 1 and [(x0, x1) for x0, x1, _ in joined] == [(20, 402), (402, 880)]
+    single = [(20, 110, bar(109))] + cuts[1:]                              # a plain barline: a real short measure
+    assert measures.join_slivers(single, gray, LINES, SP, clef=clef) == (single, 0)
+    wide = cv2.cvtColor(row_image(clef=True, opening=True, width=900), cv2.COLOR_BGR2GRAY)
+    wide[TOP + 1:LINES[-1], 75:150] = 245                                  # `||:` 6.5 spacings in
+    for y in LINES:
+        wide[y, 20:150] = 60
+    wide[TOP:LINES[-1] + 1, 142:145] = 20
+    wide[TOP:LINES[-1] + 1, 148:150] = 20
+    cuts = [(20, 150, double(149)), (150, 402, bar(400)), (402, 880, bar(878))]
+    joined, count = measures.join_slivers(cuts, wide, LINES, SP, clef=clef)
+    assert count == 1 and [(x0, x1) for x0, x1, _ in joined] == [(20, 402), (402, 880)]
+    cv2.putText(wide, '5', (120, LINES[2] + 7), cv2.FONT_HERSHEY_SIMPLEX, .6, 20, 2)   # a note past the clef
+    assert measures.join_slivers(cuts, wide, LINES, SP, clef=clef) == (cuts, 0)   # zone: a real short measure
+
+
+def test_an_empty_first_measure_after_a_kept_header_stays_a_measure():
+    """An empty first measure (no notes) ending at a double barline, wider than the clef zone plus a
+    sliver, is a real measure and is kept."""
+    gray = cv2.cvtColor(row_image(clef=True, opening=True, width=900), cv2.COLOR_BGR2GRAY)
+    gray[TOP + 1:LINES[-1], 75:400] = 245
+    for y in LINES:
+        gray[y, 20:400] = 60
+    gray[TOP:LINES[-1] + 1, 393:396] = 20
+    gray[TOP:LINES[-1] + 1, 398:402] = 20
+    cuts = [(20, 402, double(400)), (402, 880, bar(878))]
+    assert 382 >= round(measures.CLEF_MAX * SP) + measures.SLIVER * SP
+    assert measures.join_slivers(cuts, gray, LINES, SP, clef=round(measures.CLEF_MAX * SP)) == (cuts, 0)
 
 
 def marker_rows(shapes):

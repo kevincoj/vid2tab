@@ -62,6 +62,13 @@ def _row(label):
 ROW = r'((?:row|view|strip)[- ]\d+)'
 
 RULES = [
+    ('edits', r'^edits\.json could not be read or applied \([\s\S]*\); the sheet is built without your edits\.$',
+     'problem', lambda m, o: "Your edits couldn't be read; this sheet is shown without them."),
+    ('edits', r'^edit .*? \((.*?)\): no longer matches the sheet \(.*\); skipped\.$', 'check',
+     lambda m, o: f'One of your edits ({m[1]}) no longer matches the sheet, so it was skipped.'),
+    ('edits', r'^edit .*? \((.*?)\): this sheet was made before rows could be restored; '
+     r'make it again to restore this row; skipped\.$', 'check',
+     lambda m, o: f'Make this sheet again to restore the row ({m[1]}); it was made before rows could be restored.'),
     # ---- problems: no usable sheet --------------------------------------------------------------
     (None, r'^stage (\d) failed \((\w+): (.*)\); wrote a one-page PDF', 'problem',
      lambda m, o: f'The sheet could not be made: something went wrong in step {m[1]} of 5. The PDF shows the error.'),
@@ -96,6 +103,9 @@ RULES = [
     ('measures', r'^measure (\d+) \(row \d+\) is (\d+)px wide vs a typical (\d+)px', 'check',
      lambda m, o: f'Measure {m[1]} is about {int(m[2]) / int(m[3]):.1f} times as wide as usual: a barline inside it '
                   'may have been missed, so it may hold two measures.'),
+    ('measures', r'^measure (\d+) \(row \d+\) is \d+px wide ([\d.]+)x the measures before and after it', 'check',
+     lambda m, o: f'Measure {m[1]} is about {float(m[2]):.1f} times as wide as the measures next to it: a barline '
+                  'inside it may have been missed, so it may hold two measures.'),
     ('measures', r'^wide measures: (.*?), over', 'note',
      lambda m, o: f'{_measures(re.findall(r"(\d+) \(", m[1])).capitalize()} '
                   f'{"is" if len(re.findall(r"(\d+) [(]", m[1])) == 1 else "are"} unusually long. Probably fine; '

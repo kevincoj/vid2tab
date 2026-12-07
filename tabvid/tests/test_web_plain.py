@@ -53,3 +53,14 @@ def test_a_dropped_seam_repeat_is_a_note():
                                 'but the new strip starts by repeating the old one measure for measure, printed '
                                 'numbers included; the repeats were dropped.')
     assert w['level'] == 'note' and w['text'] == 'The video showed measures 62-65 twice where it scrolled; the copy was left out.'
+
+
+def test_a_measure_with_a_lost_barline_reads_as_maybe_two_measures_in_both_wordings():
+    from tabvid.web.plain import explain_one
+    tail = ' and a full-height stroke 290px into it passes the barline rule but was not found as a barline: ' \
+           'a barline inside it was probably missed. Kept as one measure.'
+    wide = explain_one('measures', 'measure 23 (row 1) is 1050px wide vs a typical 378px' + tail)
+    near = explain_one('measures', 'measure 2 (row 1) is 580px wide 2.0x the measures before and after it' + tail)
+    assert wide['text'].startswith('Measure 23 is about 2.8 times as wide as usual')
+    assert near['text'].startswith('Measure 2 is about 2.0 times as wide as the measures next to it')
+    assert wide['level'] == near['level'] == 'check'

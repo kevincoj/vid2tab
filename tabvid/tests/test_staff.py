@@ -303,3 +303,135 @@ def test_music_after_the_last_barline_is_kept_as_a_measure_and_warned(tmp_path):
     before = len(report.warnings)
     structure.check(rows, records, False, report)
     assert len(report.warnings) == before, 'the structure check does not warn about it again'
+
+
+LINES = tuple(float(TOP + i * SP) for i in range(6))
+
+
+def _digit_page(bars=(40, 330, 620, 860), broken=3):
+    """A held page whose top `broken` lines are covered by stacked chord digits every 24 px (each digit on
+    paper, cutting its line), as in the Blues lesson's long chord passages; the lower lines stay whole."""
+    img = cv2.cvtColor(staff_image(bars), cv2.COLOR_GRAY2RGB)
+    for x in range(bars[0] + 10, bars[-1] - 14, 24):
+        if any(abs(x + 6 - b) < 12 for b in bars):
+            continue
+        for i in range(broken):
+            y = TOP + i * SP
+            img[y - 7:y + 8, x - 2:x + 14] = 245
+            cv2.putText(img, '3', (x, y + 6), cv2.FONT_HERSHEY_SIMPLEX, .5, (30, 30, 30), 1)
+    return img
+
+
+def test_held_page_with_digits_breaking_the_top_lines_is_read_with_the_videos_staff():
+    from tabvid.staff import known_staff
+    img = _digit_page()
+    assert find_staff(img) is None                     # the finder alone loses it (Blues frames 147-166)
+    staff = known_staff(img, LINES, SP)
+    assert staff is not None and staff.lines == LINES
+    assert [round(b.x) for b in staff.barlines] == [40, 330, 620, 860]
+
+
+def test_a_frame_with_only_stray_lines_where_the_staff_was_is_not_a_staff():
+    from tabvid.staff import known_staff
+    width = 900
+    for kept in ((4,), (4, 5)):                         # 1-2 long lines at the staff's heights (a title card's rules)
+        img = np.full((420, width, 3), 245, np.uint8)
+        for i in kept:
+            cv2.line(img, (40, TOP + i * SP), (860, TOP + i * SP), (90, 90, 90), 1)
+        cv2.putText(img, 'Lesson 3', (300, 150), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (30, 30, 30), 3)
+        assert known_staff(img, LINES, SP) is None
+    assert known_staff(np.full((420, width, 3), 245, np.uint8), LINES, SP) is None       # blank
+    assert known_staff(np.zeros((420, width, 3), np.uint8), LINES, SP) is None           # black (fade)
+    # three long lines but the other three gone (not broken by digits, absent): not a staff either
+    img = np.full((420, width, 3), 245, np.uint8)
+    for i in (3, 4, 5):
+        cv2.line(img, (40, TOP + i * SP), (860, TOP + i * SP), (90, 90, 90), 1)
+    assert known_staff(img, LINES, SP) is None
+    # the same lines a few spacings away from where the video's staff is: not matched
+    assert known_staff(_digit_page(), tuple(y + 3 * SP for y in LINES), SP) is None
+
+
+def test_group_rows_tries_the_videos_staff_only_between_its_first_and_last_staffed_frames(tmp_path):
+    from tabvid import rows as R
+    frames = []
+    for i, img in enumerate([cv2.cvtColor(staff_image((40, 330, 620, 860)), cv2.COLOR_GRAY2RGB),
+                             _digit_page(), _digit_page(),
+                             cv2.cvtColor(staff_image((40, 330, 620, 860)), cv2.COLOR_GRAY2RGB)]):
+        path = tmp_path / f'{i:06d}.png'
+        cv2.imwrite(str(path), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+        frames.append(path)
+    box = (0, 0, 900, 420)
+    _, no_staff, _, _ = R.group_rows(frames, box, 2)
+    assert no_staff == [1, 2]                           # without the established staff
+    rows, no_staff, _, _ = R.group_rows(frames, box, 2, known=(LINES, SP, 0, 3))
+    assert not no_staff and [v.index for r in rows for v in r.views if v.known] == [1, 2]
+    _, no_staff, _, _ = R.group_rows(frames, box, 2, known=(LINES, SP, 1, 3))     # frame 1 is not inside
+    assert no_staff == [1]
+
+
+def test_strip_window_where_the_finder_fails_keeps_its_barlines_with_the_strips_staff():
+    """Blues lesson view 16: the strip's window at a digit-broken view found no staff, so its barline (the only
+    window holding it) was lost and two bars printed as one measure."""
+    from types import SimpleNamespace
+    from tabvid import scroll
+    from tabvid.staff import known_staff
+    plain = cv2.cvtColor(staff_image((40, 330, 620, 860), width=900), cv2.COLOR_GRAY2RGB)
+    broken = _digit_page((40, 330, 620, 860))[:, :900]
+    strip = SimpleNamespace(rgb=np.hstack([plain, broken]), lines=LINES, parts=[(1, 0, 0), (2, 900, 0)])
+    views = {1: (plain, SimpleNamespace(spacing=SP)), 2: (broken, SimpleNamespace(spacing=SP))}
+    without = scroll.strip_staff(strip, views, find_staff)
+    assert [round(b.x) for b in without.barlines] == [40, 330, 620, 860]          # window 2 lost
+    staff = scroll.strip_staff(strip, views, find_staff, known_staff)
+    assert [round(b.x) for b in staff.barlines] == [40, 330, 620, 860, 940, 1230, 1520, 1760]
+
+
+def _wide_row(number, bars, known, width=None):
+    """A stage-4 row with barlines drawn at `bars`, of which only `known` were found (the rest lost)."""
+    gray = staff_image(bars, width=width)
+    return {'row': number, 'image_bgr': cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR), 'gray': gray,
+            'staff_lines': list(LINES), 'spacing': SP,
+            'barlines': [{'left': x - 1, 'right': x + 1} for x in known]}
+
+
+def _records(row, cuts, start=0):
+    return [{'measure': start + i + 1, 'row': row['row'], 'row_x0': a, 'staff_x0': 0, 'staff_x1': b - a,
+             'spacing': SP, 'notes': []} for i, (a, b) in enumerate(zip(cuts, cuts[1:]))]
+
+
+def test_a_measure_holding_a_lost_barline_that_passes_the_rule_is_warned_as_two_bars():
+    """Blues lesson: the barline between Gdim/A# and G#dim/B was never tested (its strip window found no staff),
+    so two bars became one measure. Warned (signed), never cut."""
+    from tabvid.measures import wide_measures
+    bars = (40, 330, 620, 910, 1200)
+    row = _wide_row(1, bars, known=(40, 330, 910, 1200))                # 620 lost
+    records = _records(row, (40, 330, 910, 1200))
+    signed, width_only, _, _ = wide_measures(records, [row])
+    assert [(r['measure'], why) for r, why in signed] == [
+        (2, 'a full-height stroke 290px into it passes the barline rule but was not found as a barline')]
+    assert not width_only
+
+
+def test_a_measure_twice_its_neighbours_but_not_wide_for_the_video_is_warned_only_with_a_lost_barline():
+    from tabvid.measures import wide_measures
+    long_row = _wide_row(2, (40, 640, 1240, 1840), known=(40, 640, 1240, 1840), width=1900)   # typical ~600
+    long_records = _records(long_row, (40, 640, 1240, 1840), start=3)
+    for known, expected in (((40, 330, 910, 1200), [2]), ((40, 330, 620, 910, 1200), [])):
+        row = _wide_row(1, (40, 330, 620, 910, 1200), known=known)
+        records = _records(row, (40, 330, 910, 1200)) + long_records       # 580 < 1.6 x 600, 2x its neighbours
+        signed, width_only, _, _ = wide_measures(records, [row, long_row])
+        assert [r['measure'] for r, _ in signed] == expected                 # joined on purpose (known): quiet
+        assert not width_only
+
+
+def test_a_natural_long_bar_or_a_whole_row_without_barlines_gets_no_passing_stroke_warning():
+    from tabvid.measures import wide_measures
+    row = _wide_row(1, (40, 330, 910, 1200), known=(40, 330, 910, 1200))   # long bar, nothing inside
+    signed, _, _, _ = wide_measures(_records(row, (40, 330, 910, 1200)), [row])
+    assert not signed
+    # a row where no barlines were found at all: one measure ("no barlines to cut at" says so already)
+    alone = _wide_row(1, (40, 330, 620, 910, 1200), known=())
+    others = _wide_row(2, (40, 330, 620, 910), known=(40, 330, 620, 910))
+    records = [{'measure': 1, 'row': 1, 'row_x0': 0, 'staff_x0': 0, 'staff_x1': 1240, 'spacing': SP, 'notes': []}] \
+        + _records(others, (40, 330, 620, 910), start=1)
+    signed, _, _, _ = wide_measures(records, [alone, others])
+    assert not [r for r, why in signed if 'passes the barline rule' in why]

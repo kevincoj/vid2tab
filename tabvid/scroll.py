@@ -573,17 +573,23 @@ def debug_strips(path, strips, views, frames_of, band=4000, scale=.4):
     cv2.imwrite(str(path), np.vstack(out), [cv2.IMWRITE_JPEG_QUALITY, 88])
 
 
-def strip_staff(strip, views, find_staff):
+def strip_staff(strip, views, find_staff, fallback=None):
     """Staff of a stitched strip: barlines found in view-width windows at each view's position
     (a whole strip is too long for the staff detector), mapped to strip coordinates and merged.
     A barline near a window's edge may be cut off, so each one is taken from the window where it
-    sits furthest from an edge."""
+    sits furthest from an edge.
+
+    fallback(window, lines, spacing): tried on a window where find_staff finds nothing, with the strip's
+    lines and the view's spacing (staff.known_staff: the Blues lesson's view 16, its top lines broken by
+    chord digits, lost the barline between Gdim/A# and G#dim/B, which no other window held)."""
     from .staff import Staff, Barline
     found, spacing = [], []
     for n, x, _ in strip.parts:
         width = views[n][0].shape[1]
         window = np.ascontiguousarray(strip.rgb[:, x:x + width])
         staff = find_staff(window)
+        if staff is None and fallback is not None:
+            staff = fallback(window, tuple(strip.lines), views[n][1].spacing)
         if staff is None:
             continue
         spacing.append(staff.spacing)

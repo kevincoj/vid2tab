@@ -222,7 +222,7 @@ def test_timing_is_rebuilt_when_the_timing_code_changes(tmp_path, monkeypatch):
 @pytest.mark.parametrize('layout,numbered', [('as written', True), ('as played', True), ('as written', False)])
 def test_stage_4d_saves_replays_json_in_every_layout(tmp_path, layout, numbered, monkeypatch):
     monkeypatch.setattr(replays, 'find', lambda *a: {'drop': [(3, 1)], 'partial': [], 'unnumbered': [],
-                                                     'unread': [], 'other_numbers': []})
+                                                     'by_ink': [], 'other_numbers': []})
     monkeypatch.setattr(replays, 'drop_measures', lambda *a: None)
 
     class Report:

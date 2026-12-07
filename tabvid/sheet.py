@@ -287,6 +287,8 @@ def compose_line(measures, spacing, header=None):
         if m.get('nlines'):
             outside &= _outside_core(h, m['nlines'])
         neighbours = previous is not None and previous['row'] == m['row'] and previous['in_row'] + 1 == m['in_row']
+        if neighbours and 'from' in m:     # edited sheet: neighbours only if next to each other in the video
+            neighbours = previous['from'][-1] + 1 == m['from'][0]
         shift, contact = 0, 0
         if previous is not None and not neighbours:
             best = None
@@ -656,9 +658,10 @@ def _empty_pdf(path, title, page_size, note=NO_MEASURES, artist=None):
     c.save()
 
 
-def build_sheet(run_dir, report, title=None, page='letter', artist=None):
+def build_sheet(run_dir, report, title=None, page='letter', artist=None, records=None):
     title, artist, pdf = heading(run_dir, title, artist)
-    records = json.loads((run_dir / 'measures.json').read_text())
+    if records is None:
+        records = json.loads((run_dir / 'measures.json').read_text())
     rows = json.loads((run_dir / 'rows.json').read_text())
     if not records:
         _empty_pdf(pdf, title, A4 if page == 'a4' else letter, artist=artist)
