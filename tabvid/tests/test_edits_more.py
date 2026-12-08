@@ -393,14 +393,18 @@ def test_damaged_edit_file_is_preserved_and_copied_for_recovery(
         path.write_bytes(damaged)
     backup = tmp_path / 'edits.broken.json'
     if old_backup:
-        backup.write_bytes(b'older broken edits must be replaced\n')
+        backup.write_bytes(b'older broken edits must be kept\n')
     _stale_edits(tmp_path)
     before = _pipeline_files(tmp_path)
 
     report = _run_edit_entry(entry, tmp_path, monkeypatch)
 
     assert path.read_bytes() == damaged
-    assert backup.read_bytes() == damaged
+    if old_backup:   # never overwritten (owner, Review commit 4): the damaged bytes go to the next free name
+        assert backup.read_bytes() == b'older broken edits must be kept\n'
+        assert (tmp_path / 'edits.broken-2.json').read_bytes() == damaged
+    else:
+        assert backup.read_bytes() == damaged
     warnings = [message for stage, message in report.warnings if stage == 'edits']
     assert len(warnings) == 1 and 'without your edits' in warnings[0].lower()
     assert not (tmp_path / 'measures-edited.json').exists()

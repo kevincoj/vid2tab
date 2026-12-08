@@ -1123,7 +1123,7 @@ def build_measures(run_dir, report, layout='as played'):
                                  lambda rs: safe_check(rs, _Quiet(), run_dir))   # numbers only; real check next
     number_facts = safe_check(records, report, run_dir)
     proven = set(number_facts.get('proven_single', []))
-    narrow_numbered = warn_narrow(narrow, records, proven, report)
+    narrow_numbered = warn_narrow(narrow, records, proven, report, set(number_facts.get('unnumbered_short_bars') or ()))
     from . import structure
     structure.safe_check(rows, records, number_facts.get('sequence') == 'consistent', report)
     typical = float(np.median([r['staff_x1'] - r['staff_x0'] for r in records]))
@@ -1184,7 +1184,7 @@ def build_measures(run_dir, report, layout='as played'):
     return records
 
 
-def warn_narrow(narrow, records, proven, report):
+def warn_narrow(narrow, records, proven, report, short=()):
     """Warn for the narrow measures ([(image name, row median)]), except the piece's first and last (a
     pickup, a short ending) and those whose own printed number is read and follows the previous one or
     leads to the next (`proven`: the numbers show m is one measure): a false barline splits a measure
@@ -1193,8 +1193,8 @@ def warn_narrow(narrow, records, proven, report):
     numbered = []
     for name, median in narrow:
         record = by_image.get(f'measures/{name}')
-        if record is None or record['measure'] in (1, len(records)):
-            continue
+        if record is None or record['measure'] in (1, len(records)) or record['measure'] in short:
+            continue        # short: a bar the numbers show the score leaves unnumbered (noted by stage 4b)
         if record['measure'] in proven or record['measure'] - 1 in proven:
             numbered.append(record['measure'])
             continue

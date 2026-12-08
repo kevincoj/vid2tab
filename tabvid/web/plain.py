@@ -96,6 +96,9 @@ RULES = [
     ('numbers', r'^measures (\[.*?\]) have no printed number while', 'check',
      lambda m, o: f'{_measures(_list(m[1])).capitalize()} have no printed number while the others do: a measure '
                   'may have been split in two, or it is a pickup.'),
+    ('numbers', r'^measure (\d+) \(row \d+\) is a short bar the score leaves unnumbered', 'note',
+     lambda m, o: f'Measure {m[1]} is a short bar the score leaves unnumbered (a pickup, or the end of a section). '
+                  'Nothing to fix.'),
     ('numbers', r'^measure-number check failed', 'note',
      lambda m, o: 'The measure-number check was skipped after an error.'),
 
@@ -252,7 +255,8 @@ ORDER = {'problem': 0, 'check': 1, 'note': 2}
 
 
 def explain_one(stage, message, offset=0):
-    """{level, text, detail, stage, kind} for one warning (kind: the rule's index, to group alike ones)."""
+    """{level, text, detail, stage, kind, rule} for one warning (kind: the rule's index, to group alike ones; rule:
+    "stage: pattern", a name for the rule that survives reordering, used to count "Looks fine" per rule)."""
     for kind, (rule_stage, pattern, level, sentence) in enumerate(RULES):
         if rule_stage not in (None, stage):
             continue
@@ -260,11 +264,11 @@ def explain_one(stage, message, offset=0):
         if found:
             try:
                 return {'level': level, 'text': sentence(found, offset or 0), 'detail': message, 'stage': stage,
-                        'kind': kind}
+                        'kind': kind, 'rule': f'{rule_stage}: {pattern.pattern}'}
             except (IndexError, ValueError, AttributeError):
                 break        # a message that matched in shape but not in detail: show it as it is
     return {'level': 'check', 'text': message[:1].upper() + message[1:], 'detail': message, 'stage': stage,
-            'kind': None, 'unmatched': True}
+            'kind': None, 'unmatched': True, 'rule': f'{stage}: unmatched'}
 
 
 def explain(warnings, offset=0):
@@ -290,7 +294,7 @@ def _dropped(raw):
     return out
 
 
-def measures_of(warning, raw=()):
+def measures_of(warning, raw=(), edited=None, original=None, replayed=None):
     """The sheet's measure numbers a warning is about (for 'show on the page'): read from its plain text,
     'between measures 14 and 23' as the whole range, and shifted past measures dropped as replays when the
     warning's stage numbered them before the drop. [] when it names none."""
@@ -302,7 +306,108 @@ def measures_of(warning, raw=()):
                 or re.fullmatch(r'\d+[-–]\d+', group):
             items = list(range(items[0], items[-1] + 1))
         numbers += [n for n in items if n not in numbers]
+    if edited is not None and warning.get('stage') not in ('sheet', 'edits'):
+        # Earlier stages use numbers from before replay rows were dropped. Restored rows
+        # keep separate source ids, so recover those ids in the original playing order.
+        if warning.get('stage') in _BEFORE_REPLAYS and replayed:
+            played = sorted((original or []) + (replayed or []), key=lambda r: (r['row'], r['in_row']))
+            sources = {i: r['measure'] for i, r in enumerate(played, 1)}
+            numbers = [sources[n] for n in numbers if n in sources]
+        elif warning.get('stage') in _BEFORE_REPLAYS:
+            numbers = measures_of(warning, raw)
+        mapped = {source: r['measure'] for r in edited for source in r['from']}
+        return list(dict.fromkeys(mapped[n] for n in numbers if n in mapped))[:60]
     if 'replayed pages printed once' in warning.get('detail', '') or warning.get('stage') not in _BEFORE_REPLAYS:
         return numbers[:60]
     dropped = _dropped(raw)
     return [n - sum(d < n for d in dropped) for n in numbers if n not in dropped][:60]
+
+
+def _printed_counted(name):
+    """Whether every part uses the sheet's current count."""
+    return name['kind'] == 'counted' or (name['kind'] == 'joined' and
+                                        all(_printed_counted(part) for part in name['parts']))
+
+
+def printed_text(name, counted=None):
+    """A printed name as words; joined records retain each source's name."""
+    kind = name['kind']
+    if kind == 'number':
+        return str(name['number'])
+    if _printed_counted(name):
+        return str(counted) if counted is not None else ''
+    if kind == 'pickup':
+        return 'the pickup bar' + (f' before {name["before"]}' if 'before' in name else '')
+    if kind == 'short':
+        return f'the short bar after {name["after"]}'
+    parts = name['parts']
+    if all(p['kind'] == 'number' for p in parts):
+        values = [p['number'] for p in parts]
+        if values == list(range(values[0], values[-1] + 1)):
+            return f'{values[0]}–{values[-1]}'
+    words = []
+    for i, part in enumerate(parts):
+        if i and part['kind'] == 'short' and parts[i - 1].get('number') == part['after']:
+            words.append('the short bar after it')
+        else:
+            words.append(printed_text(part, counted))
+    return _join(words, len(words))
+
+
+def printed_warning(warning, names, raw=(), edited=None, original=None, replayed=None):
+    """Name references using the same stage and replay mapping as the Show links."""
+    source_names = None
+    played_sources = {}
+    if edited is not None and original is not None and warning.get('stage') not in ('sheet', 'edits'):
+        from tabvid.numbers import printed_names
+        source_names = printed_names(original)
+        by_position = {(r['row'], r['in_row']): r['measure'] for r in original}
+        for record in replayed or []:
+            source = by_position.get((record.get('replay_of'), record['in_row']))
+            source_names[record['measure']] = source_names.get(source, {'kind': 'counted'})
+        # A current name may combine several source bars. Keep each part attached
+        # to its own source; removed bars retain the name from the original sheet.
+        for record in edited:
+            name = names.get(record['measure'])
+            if name is not None:
+                parts = name['parts'] if name['kind'] == 'joined' else [name]
+                source_names.update(zip(record['from'], parts))
+        played = sorted(original + (replayed or []), key=lambda r: (r['row'], r['in_row']))
+        played_sources = {i: r['measure'] for i, r in enumerate(played, 1)}
+
+    def reference(token):
+        number = int(token)
+        reference_warning = {**warning, 'text': f'Measure {number}'}
+        mapped = measures_of(reference_warning, raw, edited, original, replayed)
+        name = names.get(mapped[0]) if len(mapped) == 1 else None
+        if source_names is not None:
+            if warning.get('stage') in _BEFORE_REPLAYS and replayed:
+                source = played_sources.get(number)
+            else:
+                sources = measures_of(reference_warning, raw)
+                source = sources[0] if len(sources) == 1 else None
+            name = source_names.get(source)
+        if name and _printed_counted(name):
+            name = {'kind': 'counted'}
+        return token, name, mapped[0] if mapped else number
+
+    def replace(match):
+        words = match[0]
+        references = [reference(token) for token in re.findall(r'\d+', words)]
+        if all(name is None or name['kind'] in ('number', 'counted') for _, name, _ in references):
+            values = iter(str(name['number']) if name and name['kind'] == 'number' else
+                          str(number) if name else token for token, name, number in references)
+            return re.sub(r'\d+', lambda _: next(values), words)
+        span = re.fullmatch(r'[Mm]easures? (\d+)[-–](\d+)', words)
+        if span:
+            references = [reference(str(n)) for n in range(int(span[1]), int(span[2]) + 1)]
+        labels = [printed_text(name, number) if name else token
+                  for token, name, number in references]
+        if len(labels) == 1:
+            text = labels[0]
+        else:
+            text = _join([f'measure {label}' if name is None or name['kind'] in ('number', 'counted', 'joined')
+                          else label for label, (_, name, _) in zip(labels, references)], len(labels))
+        return text[:1].upper() + text[1:] if words[0].isupper() else text
+
+    return re.sub(r'\b[Mm]easures? \d+(?:(?:, | and |-|–)\d+)*', replace, warning['text'])

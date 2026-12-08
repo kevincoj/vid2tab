@@ -251,7 +251,36 @@ details > summary { cursor: pointer; color: var(--soft); font-size: 14px; }
 .spage { position: relative; background: var(--paper); box-shadow: var(--shadow-page); filter: var(--cover-dim); }
 .spage img { width: 100%; height: 100%; display: block; mix-blend-mode: var(--page-blend); filter: var(--page-filter); }
 .rings { position: absolute; inset: 0; pointer-events: none; }
-.ring { position: absolute; border: 2.5px solid #5c7041; border-radius: 4px; background: rgba(92,112,65,.10); margin: -3px; box-sizing: content-box; padding: 1px; }
+.ring { position: absolute; border: 2.5px solid var(--mark); border-radius: 4px; background: var(--follow-tint); margin: -3px; box-sizing: content-box; padding: 1px; }
+/* Review panel: change the sheet, your changes, "Looks fine" (all in the side column; only rings on the page) */
+.side.tall { position: static; }
+.spage.pickable { cursor: pointer; }
+.warning .wacts { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; }
+.warning .wacts .show { margin-top: 6px; }
+.warning .link.fine { font-size: 14px; color: var(--soft); margin-top: 6px; }
+.warning .link.fine:hover { color: var(--ink); }
+.warning:not(.on) .fixes { display: none; }
+.fix { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.fix button { height: 40px; padding: 0 14px; }
+.fix-why { font-size: 14px; color: var(--soft); margin-top: 6px; }
+.review .hint-text { font-size: 15px; }
+.review .picked { font-weight: 700; }
+.review .notice { font-size: 15px; margin: 6px 0 4px; }
+.changes { list-style: none; margin: 6px 0 0; padding: 0; }
+.changes li { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.changes li:first-child { border-top: 0; }
+.changes li > div { flex: 1; min-width: 0; }
+.changes .state { display: block; font-size: 14px; color: var(--soft); }
+.changes .state.skipped { color: var(--chk); font-weight: 600; }
+.changes button { height: 36px; padding: 0 12px; }
+.busy { display: flex; gap: 10px; align-items: center; font-size: 15px; color: var(--act-text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.busy .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--act); flex: none; }
+.replays { margin-top: 12px; }
+.replays-head { font-size: 14px; font-weight: 700; color: var(--soft); margin-bottom: 2px; }
+.replays .r { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.replays .r:first-of-type { border-top: 0; }
+.replays .r > div { flex: 1; }
+.replays .r button { height: 36px; padding: 0 12px; }
 .side { display: flex; flex-direction: column; gap: 22px; position: sticky; top: 16px; }
 .side h2 { font-size: 24px; margin: 0 0 4px; }
 .side section + section { border-top: 1px solid var(--line); padding-top: 18px; }
@@ -498,7 +527,7 @@ async function api(path, body) {
                                               body: JSON.stringify(body) };
   const response = await fetch(path, options);
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) { const error = new Error(data.error || response.statusText); error.field = data.field; throw error; }
+  if (!response.ok) { const error = new Error(data.error || response.statusText); error.field = data.field; error.status = response.status; throw error; }
   return data;
 }
 
@@ -894,23 +923,63 @@ screens.new = async function detailsScreen(link) {
 // with a page switch; a warning that names measures can show them ringed on their page.
 
 screens.sheet = async function sheetScreen(name) {
-  const sheet = await api('/api/sheets/' + enc(name));
+  let sheet = await api('/api/sheets/' + enc(name));
   if (sheet.source === 'pdf') { location.replace('#/play/' + enc(name)); return; }
   document.title = sheet.title + ' · Vid2Tab';
   store.set('last', name);
-  const layout = sheet.page_layout || { pages: [] };
-  const pages = layout.pages.length || sheet.pages || 0;
-  const where = {};                 // measure number -> { page, line box, x0, x1 }
-  layout.pages.forEach((page, p) => page.lines.forEach(line => line.measures.forEach(m => {
-    where[m.n] = { page: p, box: line.box, x0: m.x0, x1: m.x1 };
-  })));
+  let layout, pages, where;         // where: measure number -> { page, line, box, x0, x1 }
+  const readLayout = () => {
+    layout = sheet.page_layout || { pages: [] };
+    pages = layout.pages.length || sheet.pages || 0;
+    where = {};
+    layout.pages.forEach((page, p) => page.lines.forEach((line, l) => line.measures.forEach(m => {
+      where[m.n] = { page: p, line: `${p}:${l}`, box: line.box, x0: m.x0, x1: m.x1 };
+    })));
+  };
+  readLayout();
+  // The Review panel's data: what can be changed (null when this sheet can't be changed) and the warnings
+  // marked "Looks fine" (by stage and the pipeline's message).
+  let review = null, hidden = [], printed = null;
+  const loadReview = async () => {
+    [review, hidden, printed] = await Promise.all([
+      api(`/api/sheets/${enc(name)}/edits`).catch(() => null),
+      api(`/api/sheets/${enc(name)}/hidden`).then(d => d.hidden).catch(() => []),
+      api(`/api/sheets/${enc(name)}/printed`).catch(() => null)]);
+  };
+  // measures as the score prints them (printed bar numbers, the pickup bar, the short bar after 23); the tool's own count
+  // where they couldn't be matched. Requests keep the tool's numbers.
+  const nameText = (x, n) => x.kind === 'number' ? String(x.number) : x.kind === 'counted' ? String(n)
+    : x.kind === 'pickup' ? 'the pickup bar' + (x.before != null ? ` before ${x.before}` : '')
+    : x.kind === 'short' ? `the short bar after ${x.after}`
+    : x.parts.every(p => p.kind === 'number') && x.parts.every((p, i) => !i || p.number === x.parts[i - 1].number + 1)
+      ? `${x.parts[0].number}–${x.parts[x.parts.length - 1].number}`
+    : x.parts.every(p => p.kind === 'counted') ? String(n)
+    : listWords(x.parts.map((p, i) => i && p.kind === 'short' && x.parts[i - 1].number === p.after ? 'the short bar after it' : nameText(p, n)));
+  const nameOf = n => (printed && printed.names && printed.names[n]) || { kind: 'counted' };
+  const plainName = x => x.kind === 'number' || x.kind === 'counted' || (x.kind === 'joined' && x.parts.every(p => p.kind === 'number' || p.kind === 'counted'));
+  // "21", "the pickup bar"; with measure: "measure 21" / "the pickup bar"; several: "measures 20–23 and the short bar after 23"
+  const said = (ns, measure = true) => {
+    const parts = [];
+    for (const n of ns) {
+      const x = nameOf(n), text = nameText(x, n), last = parts[parts.length - 1];
+      const from = parseInt(text, 10);
+      if (plainName(x) && last && last.plain && from === last.end + 1) { last.end = parseInt(text.split('–').pop(), 10); last.count++; }
+      else parts.push({ plain: plainName(x), start: text.split('–')[0], end: parseInt(text.split('–').pop(), 10), text, count: 1 });
+    }
+    const words = parts.map(p => !p.plain ? p.text : p.count === 1 ? p.text : `${p.start}–${p.end}`);
+    const first = parts.findIndex(p => p.plain);    // "the pickup bar and measures 1–4"
+    if (measure && first >= 0) words[first] = (parts.filter(p => p.plain).length === 1 && parts[first].count === 1 && !parts[first].text.includes('–') ? 'measure ' : 'measures ') + words[first];
+    return listWords(words);
+  };
+  const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
+  await loadReview();
 
-  const pdf = `/files/${enc(name)}/sheet.pdf?v=${sheet.updated}`;
+  const pdf = () => `/files/${enc(name)}/sheet.pdf?v=${sheet.updated}`;
   const head = h('div', { class: 'wrap sheet-head' }, backLink('#/', 'Your sheets'),
     h('h1', { class: 'serif', id: 'sheet-title' }, sheet.title), sheet.artist && h('span', { class: 'who' }, sheet.artist),
     h('button', { type: 'button', class: 'quiet icon', title: 'Change title and artist', 'aria-label': 'Change title and artist', onclick: () => editInfo() }, icon('edit')),
     h('span', { class: 'spacer' }),
-    sheet.pdf && h('button', { type: 'button', onclick: () => printPdf(pdf) }, icon('print'), 'Print'),
+    sheet.pdf && h('button', { type: 'button', onclick: () => printPdf(pdf()) }, icon('print'), 'Print'),
     sheet.pdf && h('a', { class: 'button', href: `/files/${enc(name)}/sheet.pdf?download=1` }, icon('download'), 'Download PDF'),
     sheet.pdf && h('a', { class: 'button primary', href: '#/play/' + enc(name) }, icon('play'), 'Play'));
 
@@ -953,57 +1022,243 @@ screens.sheet = async function sheetScreen(name) {
     }
     rings.firstChild?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   };
-  for (let p = 0; p < pages; p++) tabs.append(h('button', { type: 'button', role: 'tab', onclick: () => { ringed = []; select(null); showPage(p); } }, `Page ${p + 1}`));
-  // ← / → turn pages as soon as the screen opens, wherever the focus is, except while typing
+  const makeTabs = () => {
+    tabs.replaceChildren();
+    for (let p = 0; p < pages; p++) tabs.append(h('button', { type: 'button', role: 'tab', onclick: () => { letGo(); showPage(p); } }, `Page ${p + 1}`));
+    tabs.classList.toggle('hidden', pages < 2);
+  };
+  makeTabs();
+  // ← / → turn pages as soon as the screen opens, wherever the focus is, except while typing; Esc lets go of a pick
   const keys = e => {
-    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || pages < 2) return;
     const t = e.target;
-    if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
-    ringed = []; select(null);
+    if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === 'Escape' && (picked.length || selected)) { letGo(); return; }
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' || e.shiftKey || pages < 2) return;
+    letGo();
     showPage(current + (e.key === 'ArrowRight' ? 1 : -1), tabs.contains(t));
     e.preventDefault();
   };
   document.addEventListener('keydown', keys);
-  leave = () => document.removeEventListener('keydown', keys);
-  if (pages < 2) tabs.classList.add('hidden');
+  const fits = () => side.classList.toggle('tall', side.offsetHeight > innerHeight - 32);
+  addEventListener('resize', fits);
+  let poll = null;
+  leave = () => { document.removeEventListener('keydown', keys); removeEventListener('resize', fits); clearTimeout(poll); poll = 'left'; };
 
-  // a warning that names measures: click shows them on their page
-  let selected = null;
+  // a warning that names measures: click shows them on their page (and its actions, when it names one or two)
+  let selected = null, picked = [], pickNote = '';
   const select = el => { selected?.classList.remove('on'); selected = el; el?.classList.add('on'); };
+  const letGo = () => { select(null); picked = []; pickNote = ''; ringed = []; drawRings(); renderChange(); };
   const pointTo = (w, el) => {
     const found = (w.measures || []).filter(n => where[n]);
     if (!found.length) return null;
     const page = where[found[0]].page, last = where[found[found.length - 1]].page;
-    const label = (found.length === 1 ? `Measure ${found[0]}` : `Measures ${found[0]}–${found[found.length - 1]}`)
-      + (last > page ? ` · pages ${page + 1}–${last + 1}` : ` · page ${page + 1}`);
+    const label = cap(said(found)) + (last > page ? ` · pages ${page + 1}–${last + 1}` : ` · page ${page + 1}`);
     return h('button', { type: 'button', class: 'link show', onclick: () => {
-      if (selected === el) { select(null); ringed = []; drawRings(); return; }
+      if (selected === el) { letGo(); return; }
+      picked = []; pickNote = ''; renderChange();
       select(el); ringed = found; showPage(page);
     } }, label);
   };
+
+  // ---- Review panel: change the sheet (remove, join, put back), your changes, "Looks fine" ----
+  let busy = null, error = null, notice = null;
+  const record = n => review?.measures.find(m => m.n === n);
+  const canChange = () => review && !review.broken && !busy;
+  const fixFor = ns => {
+    // the buttons for these measures (one, or consecutive ones in one row), or null
+    if (!review || review.broken || !ns.length || ns.some(n => !record(n))) return null;
+    if (ns.some((n, i) => i && n !== ns[i - 1] + 1) || new Set(ns.map(n => record(n).row)).size > 1) return null;
+    const first = record(ns[0]), buttons = [], why = [];
+    const join = (a, b, label) => {
+      const ok = record(a).can.join_next;
+      if (!ok) why.push(cap(`${said([a], false)} and ${said([b], false)} can’t be joined: a line break or removed music is between them.`));
+      buttons.push(h('button', { type: 'button', disabled: !ok || !!busy, onclick: () => change('merge', [a, b], label) }, label));
+    };
+    const span = said(ns);
+    if (ns.length === 1) {
+      if (record(ns[0] - 1)) join(ns[0] - 1, ns[0], `Join with ${said([ns[0] - 1], false)}`);
+      if (record(ns[0] + 1)) join(ns[0], ns[0] + 1, `Join with ${said([ns[0] + 1], false)}`);
+    } else if (ns.length === 2) join(ns[0], ns[1], `Join ${said([ns[0]], false)} and ${said([ns[1]], false)}`);
+    buttons.push(h('button', { type: 'button', disabled: !!busy, onclick: () => change('drop_measures', ns) }, `Remove ${span}`));
+    const row = review.measures.filter(m => m.row === first.row).map(m => m.n);
+    if (first.can.drop_row && row.length > ns.length)
+      buttons.push(h('button', { type: 'button', disabled: !!busy, title: 'Everything the video showed with these measures',
+        onclick: () => change('drop_row', [ns[0]]) }, `Remove the line (${said(row, false)})`));
+    return h('div', { class: 'fixes' }, h('div', { class: 'fix' }, buttons), why.length ? h('div', { class: 'fix-why' }, why.join(' ')) : null, errorLine());
+  };
+  const errorLine = () => error && h('div', { class: 'error', role: 'alert' }, error.text,
+    error.stale ? [' ', h('button', { type: 'button', class: 'link', style: 'color:inherit', onclick: () => location.reload() }, 'Reload the page')] : null);
+
+  const change = async (action, values, label) => {
+    error = null; notice = null;
+    const body = { revision: review.revision, action, [action === 'restore_row' ? 'rows' : 'measures']: values };
+    try { await started(api(`/api/sheets/${enc(name)}/edits`, body)); }
+    catch (err) { error = { text: err.message, stale: err.status === 409 && /another window/.test(err.message) }; renderSide(); }
+  };
+  const undo = async item => {
+    error = null; notice = null;
+    try {
+      const answer = await started(api(`/api/sheets/${enc(name)}/edits/undo`, { revision: review.revision, id: item.id }));
+      notice = { text: `Undid “${item.text}”.`, also: answer.also || [] };
+      renderSide();
+    } catch (err) { error = { text: err.message, stale: err.status === 409 && /another window/.test(err.message) }; renderSide(); }
+  };
+  const startOver = async () => {
+    error = null; notice = null;
+    try {
+      const answer = await started(api(`/api/sheets/${enc(name)}/edits/reset`, { revision: review.revision }));
+      notice = { text: `Started over. The unreadable list is kept in the sheet’s folder as ${answer.kept}.`, also: [] };
+      renderSide();
+    } catch (err) { error = { text: err.message, stale: false }; renderSide(); }
+  };
+  // after a change is saved: the rebuild job runs (a few seconds); the page stays as it is until it ends
+  const started = async request => {
+    const answer = await request;
+    review = answer.edits; select(null); picked = []; pickNote = ''; ringed = []; drawRings();
+    busy = { started: Date.now() };
+    renderSide(); watch();
+    return answer;
+  };
+  const watch = async () => {
+    clearTimeout(poll);
+    if (poll === 'left') return;
+    let p;
+    try { p = await api(`/api/sheets/${enc(name)}/progress`); } catch (err) { p = { running: false, outcome: 'failed' }; }
+    if (poll === 'left') return;
+    if (p.running) { renderBusy(); poll = setTimeout(watch, 500); return; }
+    busy = null;
+    if (p.outcome === 'failed') error = { text: 'The sheet couldn’t be laid out again. Your change is kept: undo it, or open the full report.', stale: false };
+    await refresh();
+  };
+  const refresh = async () => {
+    sheet = await api('/api/sheets/' + enc(name));
+    readLayout(); await loadReview();
+    if (poll === 'left') return;
+    makeTabs(); showPage(Math.min(current, Math.max(0, pages - 1)));
+    renderSide();
+  };
+  const hide = async (w, on) => {
+    try { hidden = (await api(`/api/sheets/${enc(name)}/hidden`, { stage: w.stage, detail: w.detail, hidden: on })).hidden; }
+    catch (err) { toastless(err.message); return; }
+    if (on && selected && selected.dataset.key === w.stage + '\n' + w.detail) letGo();
+    sheet = await api('/api/sheets/' + enc(name));
+    renderSide();
+  };
+  const toastless = text => { error = { text, stale: false }; renderSide(); };
 
   const side = h('aside', { class: 'side' });
   const preview = sheet.pdf && pages ? stage : h('div', { class: 'panel empty' }, 'No PDF yet.');
   app.append(h('div', { class: 'band' }, head), h('div', { class: 'wrap sheet-layout' }, preview, side));
   if (sheet.pdf && pages) showPage(0);
+  // a click on the page picks a measure; shift-click picks more on the same line
+  paper.addEventListener('click', e => {
+    if (!canChange()) return;
+    const info = layout.pages[current], r = paper.getBoundingClientRect();
+    if (!info) return;
+    const x = (e.clientX - r.left) / r.width * info.width, y = (e.clientY - r.top) / r.height * info.height;
+    const line = info.lines.find(l => y >= l.box[1] && y <= l.box[3] && x >= l.box[0] && x <= l.box[2]);
+    const m = line && line.measures.find(m => { const f = (x - line.box[0]) / (line.box[2] - line.box[0]); return f >= m.x0 && f <= m.x1; });
+    if (!m) { letGo(); return; }
+    select(null); error = null; notice = null; pickNote = '';
+    const n = m.n;
+    if (e.shiftKey && picked.length) {
+      if (where[n].line !== where[picked[0]].line) pickNote = 'Pick measures on one line.';
+      else if (record(n)?.row !== record(picked[0])?.row) pickNote = 'These come from different moments of the video: change them one part at a time.';
+      else { const lo = Math.min(n, ...picked), hi = Math.max(n, ...picked); picked = Array.from({ length: hi - lo + 1 }, (_, i) => lo + i); }
+    } else picked = picked.length === 1 && picked[0] === n ? [] : [n];
+    ringed = picked; drawRings(); renderChange();
+  });
 
   const editInfo = () => {
     const title = h('input', { type: 'text', value: sheet.title, 'aria-label': 'Title' });
     const artist = h('input', { type: 'text', value: sheet.artist, placeholder: 'Artist (optional)', 'aria-label': 'Artist' });
-    const error = h('div', { class: 'error hidden' });
+    const formError = h('div', { class: 'error hidden' });
     const save = h('button', { class: 'primary', type: 'submit' }, 'Save and make again');
-    const form = h('form', {}, h('h2', { class: 'serif' }, 'Title and artist'), title, artist, error,
+    const form = h('form', {}, h('h2', { class: 'serif' }, 'Title and artist'), title, artist, formError,
       h('div', { class: 'hint' }, 'The sheet is made again with the new heading (the video and the music area are kept).'),
       h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => form.replaceWith(warnings) }, 'Cancel'), h('span', { class: 'spacer' }), save));
     form.addEventListener('submit', async e => {
       e.preventDefault(); save.disabled = true;
       try { await api(`/api/sheets/${enc(sheet.name)}/remake`, { title: title.value, artist: artist.value }); location.hash = '#/make/' + enc(sheet.name); }
-      catch (err) { error.textContent = err.message; error.classList.remove('hidden'); save.disabled = false; }
+      catch (err) { formError.textContent = err.message; formError.classList.remove('hidden'); save.disabled = false; }
     });
     warnings.replaceWith(form); title.focus(); title.select();
   };
-  const warnings = warningList(sheet, pointTo);
-  side.append(warnings, sheetActions(sheet));
+
+  let warnings = h('section'), changeBox = h('section', { class: 'review' }), yours = h('section', { class: 'review' });
+  const put = (box, ...kids) => box.append(...kids.flat().filter(k => k != null && k !== false && k !== ''));
+  const renderWarnings = () => {
+    const open = selected?.dataset.key;
+    const texts = new Map((printed?.warnings || []).map(w => [w.stage + '\n' + w.detail, w.text]));
+    const named = { ...sheet, warnings: sheet.warnings.map(w => ({ ...w, text: texts.get(w.stage + '\n' + w.detail) || w.text })) };
+    const next = warningList(named, pointTo, { hidden, onHide: hide, fixFor: w => fixFor((w.measures || []).filter(n => where[n])) });
+    warnings.replaceWith(next); warnings = next;
+    selected = null;
+    if (open) { const el = [...warnings.querySelectorAll('.warning')].find(x => x.dataset.key === open); if (el) select(el); }
+  };
+  const renderBusy = () => {
+    const el = changeBox.querySelector('.busy-time');
+    if (el && busy) el.textContent = `${Math.max(1, Math.round((Date.now() - busy.started) / 1000))} s`;
+  };
+  const renderChange = () => {
+    changeBox.replaceChildren();
+    if (!review && !busy) { changeBox.classList.add('hidden'); return; }
+    changeBox.classList.remove('hidden');
+    put(changeBox, h('h2', { class: 'serif' }, 'Change the sheet'),
+      printed && printed.note && review && !busy ? h('div', { class: 'fix-why numbering' }, printed.note) : null);
+    if (busy || !review) {      // a rebuild running (the page may have been reloaded during it: no edit data yet)
+      put(changeBox, h('div', { class: 'busy', role: 'status' }, h('span', { class: 'dot' }), 'Laying out the sheet… ', h('span', { class: 'busy-time' }, '1 s')),
+        h('div', { class: 'fix-why' }, 'The page updates when it’s ready.'));
+      renderBusy();
+    } else if (review.broken) {
+      put(changeBox, h('div', { class: 'muted hint-text' }, 'Changes are off until your list of changes is fixed (below).'));
+    } else if (picked.length) {
+      const page = where[picked[0]].page + 1;
+      put(changeBox, h('div', { class: 'picked' }, cap(said(picked)) + ` · page ${page}`),
+        fixFor(picked) || errorLine(), pickNote && h('div', { class: 'fix-why' }, pickNote),
+        h('div', { class: 'fix-why' }, 'Esc or a click outside the music lets go.'));
+    } else {
+      put(changeBox, h('div', { class: 'muted hint-text' }, 'Click a measure on the page to remove it or join it with the one next to it. Shift-click to pick several.'),
+        pickNote && h('div', { class: 'fix-why' }, pickNote), !selected && errorLine());
+    }
+    const open = (review?.replays || []).filter(r => !r.restored);
+    if (open.length && !review.broken) {
+      const offset = (sheet.range && sheet.range.start) || 0;
+      put(changeBox, h('div', { class: 'replays' },
+        h('div', { class: 'replays-head' }, 'Printed once (as written)'),
+        ...open.map(r => {
+          const of = review.measures.filter(m => m.row === r.of).map(m => m.n);
+          const what = of.length ? `Repeat of ${said(of)}` : `Repeat of an earlier line (${plural(r.measures, 'measure')})`;
+          return h('div', { class: 'r' }, h('div', {}, what, h('span', { class: 'muted small' }, ` · at ${clock(Math.round(r.seconds[0] + offset))}`)),
+            h('button', { type: 'button', disabled: !!busy, onclick: () => change('restore_row', [r.row]) }, 'Put it back'));
+        })));
+    }
+    fits();
+  };
+  const renderYours = () => {
+    yours.replaceChildren();
+    const list = review ? review.edits : [];
+    if (!review || (!list.length && !review.broken && !notice)) { yours.classList.add('hidden'); return; }
+    yours.classList.remove('hidden');
+    put(yours, h('h2', { class: 'serif' }, 'Your changes'));
+    if (notice) put(yours, h('div', { class: 'notice', role: 'status' }, notice.text,
+      notice.also.length ? h('span', { class: 'muted' }, ' Also undid: ' + notice.also.join('; ') + '.') : null));
+    if (review.broken) {
+      put(yours, h('div', { class: 'notice bad' }, h('strong', {}, 'Your changes couldn’t be read, '), 'so this sheet is shown without them.',
+        h('div', { style: 'margin-top:10px' }, h('button', { type: 'button', disabled: !!busy, onclick: startOver }, 'Start over')),
+        h('div', { class: 'hint' }, 'Starts an empty list. The unreadable file stays in the sheet’s folder; nothing is deleted.')), errorLine());
+    }
+    if (list.length) put(yours, h('ul', { class: 'changes' }, ...list.map(item => {
+      const state = item.state === 'pending' ? (busy ? 'being laid out' : 'not laid out yet')
+        : item.state === 'skipped' ? (item.warning || 'Couldn’t be done on this sheet.')
+        : item.state === 'not_needed' ? (item.action === 'restore_row' ? 'Nothing to put back while the sheet is as played.' : 'Nothing to do on this sheet now.')
+        : '';
+      return h('li', {}, h('div', {}, item.text, state && h('span', { class: 'state ' + item.state }, state)),
+        h('button', { type: 'button', disabled: !!busy, onclick: () => undo(item) }, item.state === 'skipped' ? 'Remove' : 'Undo'));
+    })));
+  };
+  const renderSide = () => { renderWarnings(); renderChange(); renderYours(); fits(); };
+  side.append(warnings, changeBox, yours, sheetActions(sheet));
   const text = h('pre', { class: 'log' }, 'Loading…');
   const report = h('details', {}, h('summary', {}, 'Full report'), text);
   report.addEventListener('toggle', async () => {
@@ -1013,6 +1268,10 @@ screens.sheet = async function sheetScreen(name) {
     }
   });
   side.append(report);
+  renderSide();
+  if (sheet.pdf && pages) paper.classList.toggle('pickable', !!review);
+  // a rebuild already running (the page was reloaded during one): show it and wait for it
+  try { const p = await api(`/api/sheets/${enc(name)}/progress`); if (p.running && p.kind === 'edits') { busy = { started: Date.now() }; renderSide(); watch(); } } catch (e) {}
 };
 
 function printPdf(src) {
@@ -1068,11 +1327,23 @@ function sheetActions(sheet) {
   return box;
 }
 
-function warningList(sheet, pointTo = () => null) {
+function listWords(words) {
+  return words.length < 2 ? (words[0] || '') : words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1];
+}
+
+function warningList(sheet, pointTo = () => null, { hidden = [], onHide = null, fixFor = () => null } = {}) {
+  // The sheet screen's list. Warnings about the owner's own edits are shown in the Review panel instead; checks and
+  // notes marked "Looks fine" fold into "Show hidden (N)" at the end, each with "Show again".
   const box = h('section', {});
-  const problems = sheet.warnings.filter(w => w.level === 'problem');
-  const checks = sheet.warnings.filter(w => w.level === 'check');
-  const notes = sheet.warnings.filter(w => w.level === 'note');
+  const gone = new Set(hidden.map(x => x.stage + '\n' + x.detail));
+  const hideable = w => onHide && w.level !== 'problem' && w.stage !== 'edits';
+  const isHidden = w => hideable(w) && gone.has(w.stage + '\n' + w.detail);
+  const listed = sheet.warnings.filter(w => w.stage !== 'edits');
+  const problems = listed.filter(w => w.level === 'problem');
+  const checks = listed.filter(w => w.level === 'check' && !isHidden(w));
+  const notes = listed.filter(w => w.level === 'note' && !isHidden(w));
+  const away = listed.filter(isHidden);
+  const opts = { onHide: hideable && onHide, hideable, fixFor };
   if (sheet.state === 'failed' || problems.length)
     box.append(h('div', { class: 'warning problem' }, h('strong', {}, 'The sheet could not be made.'),
       ...(problems.length ? problems : [{ text: 'No measures were found. The music area may be wrong.' }]).map(w =>
@@ -1081,31 +1352,42 @@ function warningList(sheet, pointTo = () => null) {
   if (checks.length || !problems.length) {
     box.append(h('h2', { class: 'serif' }, checks.length ? plural(checks.length, 'thing') + ' to check' : 'Nothing to check'));
     box.append(h('div', { class: 'muted', style: 'margin-bottom:8px' },
-      checks.length ? 'Everything else matched the video.' : notes.length ? 'Only small notes, below.' : 'Everything matched the video.'));
+      checks.length ? 'Everything else matched the video.' : notes.length ? 'Only small notes, below.'
+        : away.length ? 'You marked the rest as fine.' : 'Everything matched the video.'));
   }
-  box.append(...grouped(checks, pointTo));
-  if (notes.length) box.append(h('details', { style: 'margin-top:8px' }, h('summary', {}, plural(notes.length, 'small note')), ...grouped(notes, pointTo)));
+  box.append(...grouped(checks, pointTo, opts));
+  if (notes.length) box.append(h('details', { style: 'margin-top:8px' }, h('summary', {}, plural(notes.length, 'small note')), ...grouped(notes, pointTo, opts)));
+  if (away.length) box.append(h('details', { class: 'hidden-list', style: 'margin-top:8px' }, h('summary', {}, `Show hidden (${away.length})`),
+    ...away.map(w => warningItem(w, () => null, { again: () => onHide(w, false) }))));
   return box;
 }
 
-function grouped(list, pointTo) {
+function grouped(list, pointTo, opts = {}) {
   // Alike warnings (same rule) after the first two fold into "N more like this".
   const seen = new Map(), out = [];
   for (const w of list) {
     const key = w.kind ?? w.text, group = seen.get(key);
     if (!group) { const g = { items: [w] }; seen.set(key, g); out.push(g); } else group.items.push(w);
   }
-  const item = w => warningItem(w, pointTo);
+  const item = w => warningItem(w, pointTo, opts);
   return out.flatMap(g => g.items.length <= 3 ? g.items.map(item)
     : [...g.items.slice(0, 2).map(item), h('details', { style: 'margin:0 0 10px' },
         h('summary', {}, `${g.items.length - 2} more like this`), ...g.items.slice(2).map(item))]);
 }
 
-function warningItem(w, pointTo = () => null) {
+function warningItem(w, pointTo = () => null, { onHide = null, hideable = () => false, fixFor = () => null, again = null } = {}) {
+  // a warning: its text; "Measure 18 · page 2" (show it) and "Looks fine" (hide it for this sheet); the
+  // actions for its measures, shown while it is open
   const el = h('div', { class: 'warning ' + w.level }, h('div', {}, w.text));
+  el.dataset.key = w.stage + '\n' + w.detail;
   const show = pointTo(w, el);
-  if (show) el.append(show);
+  const fine = onHide && hideable(w) ? h('button', { type: 'button', class: 'link fine', title: 'Hide this warning for this sheet; the sheet stays as it is',
+    onclick: () => onHide(w, true) }, 'Looks fine') : null;
+  const back = again ? h('button', { type: 'button', class: 'link fine', onclick: again }, 'Show again') : null;
+  if (show || fine || back) el.append(h('div', { class: 'wacts' }, show, fine, back));
   if (w.detail && w.detail !== w.text) el.append(h('details', {}, h('summary', {}, 'details'), w.detail));
+  const fix = show && fixFor(w);
+  if (fix && (w.measures || []).length <= 2) el.append(fix);
   return el;
 }
 

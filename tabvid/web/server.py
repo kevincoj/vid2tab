@@ -4,6 +4,7 @@ Sheets live in their own folders under SHEETS (default sheets/), each a normal t
 web.json (source, created time) and web-thumb.png. The pipeline runs as `python -m tabvid ...` in a
 subprocess, one job at a time.
 """
+import hashlib
 import json
 import os
 import re
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -62,7 +64,7 @@ class Job:
 
     def __init__(self, folder, kind, command):
         self.folder, self.name, self.kind, self.command = folder, folder.name, kind, command
-        self.step = 'download'
+        self.step = 'sheet' if kind == 'edits' else 'download'
         self.started, self.ended = time.time(), None
         self.lines, self.warnings = [], 0
         self.outcome = None       # 'done', 'failed', 'cancelled' once ended
@@ -138,11 +140,12 @@ class Job:
         return '', None
 
     def progress(self):
-        keys = [k for k, _ in STEPS][:2 if self.kind == 'video' else None]
+        shown = STEPS[-1:] if self.kind == 'edits' else STEPS[:2 if self.kind == 'video' else None]
+        keys = [k for k, _ in shown]
         current = keys.index(self.step) if self.step in keys else 0
         steps = []
-        local = '://' not in self.command[4]
-        for i, (key, label) in enumerate(STEPS[:len(keys)]):
+        local = self.kind == 'edits' or '://' not in self.command[4]
+        for i, (key, label) in enumerate(shown):
             if key == 'download' and local:
                 label = 'Copying the video file'
             if self.outcome == 'done' or i < current:
@@ -191,6 +194,18 @@ def write_json(path, data):
     path.write_text(json.dumps(data, indent=2) + '\n')
 
 
+def warning_key(stage, message):
+    """A warning's name for "Looks fine": its stage and the pipeline's own message (measure numbers as the pipeline
+    gave them, so a rebuild with edits keeps it; a remake that words it differently shows it again)."""
+    return hashlib.sha1(f'{stage}\n{message}'.encode()).hexdigest()[:16]
+
+
+def _hideable(warning):
+    """Things to check and notes can be hidden; problems (no usable sheet) and warnings about the owner's own
+    edits (shown in the Review panel) cannot."""
+    return warning['level'] in ('check', 'note') and warning['stage'] != 'edits'
+
+
 class App:
     """State shared by the request handlers: the sheets folder (and, later, the running job)."""
 
@@ -199,7 +214,7 @@ class App:
         self.sheets.mkdir(parents=True, exist_ok=True)
         self.python = python
         self.job = None           # the running (or last) job
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.sounds = {}          # play along: sheet name -> {'state', 'note', 'started'} of fetching its sound
 
     def shutdown(self):
@@ -249,6 +264,9 @@ class App:
         with self.lock:
             if self.busy():
                 return False
+            if kind == 'edits':
+                self.job = Job(folder, kind, [self.python, '-u', '-m', 'tabvid.edits', str(folder)])
+                return True
             if kind == 'video':
                 extra = [*extra, '--until', 'intake']
             else:
@@ -261,6 +279,75 @@ class App:
         if job:
             return {**job.progress(), 'state': self.state(folder)}
         return {'name': folder.name, 'running': False, 'outcome': None, 'steps': [], 'state': self.state(folder)}
+
+    def edit_targets(self, folder):
+        """The changes and available actions for a finished video sheet."""
+        from tabvid import edits
+        if self.opened_pdf(folder) or self.state(folder) != 'done':
+            raise ValueError('Editing needs a finished sheet made from a video.')
+        return edits.targets(folder)
+
+    def printed(self, folder):
+        """Printed names and warning sentences for a finished sheet's Review panel."""
+        from .plain import explain, printed_warning
+        view = self.edit_targets(folder)
+        names = {m['n']: m['printed'] for m in view['measures']}
+        config = read_json(folder / 'config.json')
+        raw = read_json(folder / 'report.json').get('warnings', [])
+        original = read_json(folder / 'measures.json', [])
+        replayed = read_json(folder / 'measures-replayed.json', [])
+        edited = [{'measure': m['n'], 'from': m['from']} for m in view['measures']]
+        warnings = []
+        for warning in explain(raw, (config.get('range') or {}).get('start', 0)):
+            warnings.append({'stage': warning['stage'], 'detail': warning['detail'],
+                             'text': printed_warning(warning, names, raw, edited, original, replayed)})
+        note = None
+        if view['numbering'] == 'counted':
+            note = ("This video's bar numbers couldn't be read, so measures are counted "
+                    'from the start of the sheet.')
+        elif view['numbering'] == 'partly':
+            note = ("Some of this video's bar numbers couldn't be matched, so those measures are counted "
+                    'from the start of the sheet.')
+        return {'numbering': view['numbering'], 'counted_spans': view['counted_spans'],
+                'note': note, 'names': names, 'warnings': warnings}
+
+    def change_edits(self, folder, data, action='add'):
+        """Validate, save and start the rebuild under the same job lock."""
+        from tabvid import edits
+        with self.lock:
+            if self.opened_pdf(folder):
+                return None, (HTTPStatus.BAD_REQUEST, 'An opened PDF can only be played or deleted.')
+            if self.busy():
+                return None, (HTTPStatus.CONFLICT, 'Another sheet is being made. Wait for it or cancel it.')
+            try:
+                self.edit_targets(folder)
+                revision = data.get('revision')
+                document, broken = edits._check_revision(folder, revision, allow_broken=True)
+            except ValueError as error:
+                return None, (HTTPStatus.CONFLICT, str(error))
+            if broken and action != 'reset':
+                return None, (HTTPStatus.CONFLICT, 'Your edits could not be read; start over to make changes.')
+            answer = {}
+            try:
+                if action == 'reset':
+                    if not broken:
+                        return None, (HTTPStatus.CONFLICT, 'Start over is only needed when your edits cannot be read.')
+                    name = edits.keep_broken(folder, (folder / 'edits.json').read_bytes())
+                    edits._write_saved(folder, {'edits': []})
+                    answer['kept'] = name
+                elif action == 'undo':
+                    answer = edits.undo(folder, data.get('id'), revision)
+                else:
+                    prepared = edits.make_edit(folder, data.get('action'), data.get('measures'), data.get('rows'))
+                    edits.add(folder, prepared, revision)
+            except KeyError as error:
+                return None, (HTTPStatus.NOT_FOUND, error.args[0])
+            except ValueError as error:
+                return None, (HTTPStatus.BAD_REQUEST, str(error))
+            # read before the rebuild starts: the job clears and rewrites measures-edited.json
+            view = edits.targets(folder)
+            self.start(folder, 'edits')
+            return {**answer, **self.progress(folder), 'edits': view}, None
 
     def new_sheet(self, data):
         """Check a new-sheet form and make its folder: (folder, None) or (None, (status, error dict))."""
@@ -520,9 +607,17 @@ class App:
         stages = report.get('stages', {})
         pdf = self.pdf(folder)
         from .plain import explain, measures_of
+        from tabvid.edits import _read_saved
+        edited = read_json(folder / 'measures-edited.json', []) if (folder / 'measures-edited.json').exists() else None
+        original = read_json(folder / 'measures.json', []) if edited is not None else None
+        replayed = read_json(folder / 'measures-replayed.json', []) if edited is not None else None
+        document, _, _ = _read_saved(folder)
         warnings = explain(report.get('warnings', []), (config.get('range') or {}).get('start', 0))
+        hidden = {entry['key'] for entry in self.hidden_list(folder)['hidden']}
         for warning in warnings:
-            warning['measures'] = measures_of(warning, report.get('warnings', []))
+            warning['measures'] = measures_of(warning, report.get('warnings', []), edited, original, replayed)
+        # "Looks fine": hidden ones (GET .../hidden) leave the counts (the cover's dot), not the list
+        shown = [w for w in warnings if not (_hideable(w) and warning_key(w['stage'], w['detail']) in hidden)]
         return {
             'name': folder.name,
             'title': config.get('title') or web.get('title') or folder.name,
@@ -537,10 +632,62 @@ class App:
             'state': self.state(folder),
             'pdf': pdf.name if pdf else None,
             'pages': web.get('pages') if web.get('source') == 'pdf' else stages.get('sheet', {}).get('pages'),
-            'measures': stages.get('measures', {}).get('measures'),
+            'measures': len(edited) if edited is not None else stages.get('measures', {}).get('measures'),
+            'edits': len(document['edits']),
             'warnings': warnings,
-            'counts': {level: sum(w['level'] == level for w in warnings) for level in ('problem', 'check', 'note')},
+            # a damaged edits.json still leaves a sheet: a thing to check on the cover, not "could not be made"
+            'counts': {level: sum(('check' if w['stage'] == 'edits' and w['level'] == 'problem' else w['level']) == level
+                                  for w in shown) for level in ('problem', 'check', 'note')},
         }
+
+    # ---- "Looks fine": a warning hidden for one sheet (hidden.json); never changes the sheet ----
+    def hidden_list(self, folder):
+        """hidden.json as {'hidden': [{key, rule, stage, text, detail, at}], 'dismissed': {rule: times}}; a missing
+        or unreadable file is an empty list (the next "Looks fine" starts a new one)."""
+        data = read_json(folder / 'hidden.json')
+        hidden = data.get('hidden') if isinstance(data, dict) else None
+        dismissed = data.get('dismissed') if isinstance(data, dict) else None
+        if not isinstance(hidden, list) or not all(isinstance(h, dict) and isinstance(h.get('key'), str) for h in hidden):
+            hidden = []
+        if not isinstance(dismissed, dict) or not all(isinstance(v, int) for v in dismissed.values()):
+            dismissed = {}
+        return {'hidden': hidden, 'dismissed': dismissed}
+
+    def set_hidden(self, folder, data):
+        """Hide (Looks fine) or show again one warning of this sheet, named by its stage and the pipeline's message
+        (`detail`); the answer is hidden_list's. Each hide of a shown warning adds one to its
+        rule's dismissal count (kept when it is shown again, for the export). Returns (answer, problem)."""
+        from .plain import explain
+        stage, message, hide = data.get('stage'), data.get('detail'), data.get('hidden', True)
+        if self.opened_pdf(folder):
+            return None, (HTTPStatus.BAD_REQUEST, 'An opened PDF can only be played or deleted.')
+        if not isinstance(stage, str) or not isinstance(message, str) or not isinstance(hide, bool):
+            return None, (HTTPStatus.BAD_REQUEST, 'Say which warning to hide or show.')
+        key = warning_key(stage, message)
+        with self.lock:
+            report = read_json(folder / 'report.json')
+            found = next((w for w in explain(report.get('warnings', []))
+                          if warning_key(w['stage'], w['detail']) == key), None)
+            document = self.hidden_list(folder)
+            keys = [entry['key'] for entry in document['hidden']]
+            if hide:
+                if found is None:
+                    return None, (HTTPStatus.BAD_REQUEST, 'That warning is no longer on this sheet; reload it.')
+                if not _hideable(found):
+                    return None, (HTTPStatus.BAD_REQUEST, 'This one can\'t be hidden: it is about the sheet itself or your changes.')
+                if key not in keys:
+                    document['hidden'].append({'key': key, 'rule': found['rule'], 'stage': found['stage'],
+                                               'text': found['text'], 'detail': found['detail'],
+                                               'at': datetime.now(timezone.utc).isoformat(timespec='seconds')})
+                    document['dismissed'][found['rule']] = document['dismissed'].get(found['rule'], 0) + 1
+            elif key in keys:
+                document['hidden'] = [entry for entry in document['hidden'] if entry['key'] != key]
+            else:
+                return document, None
+            temporary = folder / 'hidden.json.tmp'
+            write_json(temporary, {'version': 1, **document})
+            temporary.replace(folder / 'hidden.json')
+            return document, None
 
     def page_image(self, folder, number, width):
         """web-page-N-W.png: page N (1-based) of the PDF, W px wide, made again when the PDF is newer."""
@@ -579,7 +726,8 @@ class App:
                               'lines': [{'box': list(b), 'measures': []} for b in boxes],
                               'gaps': _page_gaps(page, boxes)})
         sheet = read_json(folder / 'report.json').get('stages', {}).get('sheet', {})
-        records = read_json(folder / 'measures.json', [])
+        records = read_json(folder / ('measures-edited.json' if (folder / 'measures-edited.json').exists()
+                                      else 'measures.json'), [])
         try:
             per_line = [int(n) for n in str(sheet.get('measures_per_line', '')).split()]
         except ValueError:
@@ -686,7 +834,6 @@ class App:
             data = timing.load(folder)
         except Exception as error:          # never break the sheet over timing
             data = {'how': None, 'offset': 0, 'measures': [], 'lines': [], 'facts': {'why': repr(error)}}
-        data = {k: v for k, v in data.items() if k != 'stamp'}
         return {**data, **out}
 
     def _pdf_pages(self, folder, pdf):
@@ -883,12 +1030,24 @@ class Handler(BaseHTTPRequestHandler):
         return self._error(HTTPStatus.NOT_FOUND, 'not found')
 
     def get_more(self, folder, rest, query):
+        if rest == ['printed']:
+            try:
+                return self._json(self.app.printed(folder))
+            except ValueError as error:
+                return self._error(HTTPStatus.CONFLICT, str(error))
+        if rest == ['edits']:
+            try:
+                return self._json(self.app.edit_targets(folder))
+            except ValueError as error:
+                return self._error(HTTPStatus.CONFLICT, str(error))
+        if rest == ['hidden']:
+            return self._json(self.app.hidden_list(folder))
         if rest == ['progress']:
             return self._json(self.app.progress(folder))
         if rest == ['timing']:
             if self.app.opened_pdf(folder) or self.app.state(folder) != 'done':
                 return self._error(HTTPStatus.CONFLICT, 'Play along needs a finished sheet made from a video.')
-            return self._json(self.app.timing(folder))
+            return self._json({k: v for k, v in self.app.timing(folder).items() if k != 'stamp'})
         if rest == ['sound']:
             return self._json(self.app.sound(folder))
         if rest == ['frames']:
@@ -990,6 +1149,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({'name': folder.name, 'upload': True})
             app.start(folder, 'video', app.video_extra(folder))
             return self._json({'name': folder.name})
+        if len(parts) in (4, 5) and parts[:2] == ['api', 'sheets'] and parts[3] == 'edits':
+            folder = app.folder(parts[2])
+            if folder is None:
+                return self._error(HTTPStatus.NOT_FOUND, 'no such sheet')
+            if len(parts) == 5 and parts[4] not in ('undo', 'reset'):
+                return self._error(HTTPStatus.NOT_FOUND, 'not found')
+            answer, problem = app.change_edits(folder, data, parts[4] if len(parts) == 5 else 'add')
+            return self._error(*problem) if problem else self._json(answer)
+        if len(parts) == 4 and parts[:2] == ['api', 'sheets'] and parts[3] == 'hidden':
+            folder = app.folder(parts[2])
+            if folder is None:
+                return self._error(HTTPStatus.NOT_FOUND, 'no such sheet')
+            answer, problem = app.set_hidden(folder, data)       # not a sheet job: allowed while one runs
+            return self._error(*problem) if problem else self._json(answer)
         if len(parts) == 4 and parts[:2] == ['api', 'sheets']:
             folder = app.folder(parts[2])
             if folder is None:

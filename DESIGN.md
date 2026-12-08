@@ -208,7 +208,8 @@ is outlined or quiet. Matcha marks the action or the current choice, never decor
 
 **The Tokens Only Rule.** Every colour comes from a CSS custom property on `:root`, redefined for dark
 (`prefers-color-scheme` when Auto, `[data-theme=dark]`) and Night (`[data-theme=night]`). New screens add
-tokens, never hex values in rules (the crop/mask colours and the warning ring are the existing exceptions).
+tokens, never hex values in rules (the crop/mask colours are the existing exception; the warning ring uses
+`--mark`).
 
 **The Paper Is Never Painted Rule.** Page images are multiplied onto the paper colour (light, dark) or
 inverted onto it (night) through `--page-blend` and `--page-filter`; nothing else tints them. Warnings are
@@ -313,6 +314,10 @@ watermark chip takes a Mask Orange border.
 - **Panel:** Latte Surface, 1px Hairline border, 8px corners, 22px padding.
 - **Notice:** Matcha Wash (or Problem Wash) block, 6px corners, 12px 14px padding, no border.
 - **Warning list:** plain items separated by hairlines; the selected one ringed on its page.
+- **Review panel** (sheet screen side column): "Change the sheet" (pick measures on the page, rings only; secondary
+  40px buttons; greyed joins with the reason under them), "Your changes" (label, state, Undo), a matcha notice after
+  an undo, a red-wash notice for a damaged list. Each check has a quiet "Looks fine" link; hidden ones fold into
+  "Show hidden (N)". No matcha button: Play stays the one.
 
 ### Inputs / Fields
 - **Style:** Cream Paper fill, 1.5px Hairline border, 6px corners, 48px tall, 16px text.

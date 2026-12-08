@@ -37,6 +37,7 @@ MAX_ASPECT = 3.5       # ...and at most this wide for its height (three digits)
 ROW_TOLERANCE = .3     # spacings: same vertical position as the video's number row
 HEIGHT_TOLERANCE = .25  # fraction of the typical number height
 NUMBERED_VIDEO = .7    # share of numbered measures for unnumbered ones to be suspicious
+SHORT_BAR = .5         # a short bar is under half its row's median width (as measures.NARROW)
 MIN_NUMBERED = 3       # fewer numbered measures than this: the video prints no numbers
 MIN_SYSTEM_NUMBERS = 2  # ...unless they are printed over the notation header, one per system (J: 2 pages)
 
@@ -321,11 +322,40 @@ def read_numbers(records, run_dir, fonts):
     return font, shown
 
 
-def sequence(records):
+def short_bars(records):
+    """Measures the score may leave unnumbered: under SHORT_BAR of their row's median width, and the piece's first
+    measure, or ending at a double barline, or right after one (a pickup, or the end of a section that completes
+    it: Etude in Am m25 before Fine, Andantino m18 after Fine). Records without widths are never short."""
+    widths = {}
+    for r in records:
+        if 'staff_x0' in r and 'staff_x1' in r:
+            widths.setdefault(r.get('row'), []).append(r['staff_x1'] - r['staff_x0'])
+    out = set()
+    for i, r in enumerate(records):
+        if 'staff_x0' not in r or 'staff_x1' not in r:
+            continue
+        if r['staff_x1'] - r['staff_x0'] >= SHORT_BAR * float(np.median(widths[r.get('row')])):
+            continue
+        if i == 0 or r.get('ending_strokes', 1) >= 2 or records[i - 1].get('ending_strokes', 1) >= 2:
+            out.add(r['measure'])
+    return out
+
+
+def note_short_bars(records, found, report):
+    """One note per short bar the printed numbers show is left unnumbered (not a false barline)."""
+    rows = {r['measure']: r.get('row') for r in records}
+    for m in found:
+        report.warn('numbers', f'measure {m} (row {rows.get(m)}) is a short bar the score leaves unnumbered '
+                    '(a pickup, or the end of a section); counted as a measure.')
+
+
+def sequence(records, unnumbered=None):
     """Compare the printed numbers with the measure order. Returns (misreads, problems, proven):
     misreads = [(measure, read)] single readings that disagree with two agreeing neighbours;
     problems = [message] where the numbers say measures are missing, extra or repeated;
-    proven = measures whose next measure carries the next number (so they are one measure)."""
+    proven = measures whose next measure carries the next number (so they are one measure).
+    A stretch with exactly as many extra measures as short bars (`short_bars`) inside it is no problem: those
+    measures are appended to `unnumbered` (a list, when given)."""
     reads = [(i, r['number'], r) for i, r in enumerate(records) if r.get('number') is not None]
     misreads, kept = [], []
     for k, (i, n, r) in enumerate(reads):
@@ -336,6 +366,7 @@ def sequence(records):
                 continue
         kept.append((i, n, r))
     problems, proven = [], set()
+    short = short_bars(records)
     for (i1, n1, r1), (i2, n2, r2) in zip(kept, kept[1:]):
         steps, advance = i2 - i1, n2 - n1
         where = f"m{r1['measure']} (number {n1}) and m{r2['measure']} (number {n2})"
@@ -350,9 +381,93 @@ def sequence(records):
             problems.append(f'{advance - steps} measure(s) missing between {where}: a barline missed '
                             '(a measure holding two), or frames/pages dropped.')
         else:
+            inside = [records[j]['measure'] for j in range(i1 + 1, i2) if records[j]['measure'] in short]
+            if len(inside) == steps - advance:
+                if unnumbered is not None:
+                    unnumbered.extend(inside)
+                continue
             problems.append(f'{steps - advance} measure(s) too many between {where}: a false barline (strum '
                             'arrow, stem) split a measure, or a measure was duplicated.')
     return misreads, problems, proven
+
+
+def printed_names(records):
+    """Names printed in the score, keyed by source measure, without changing records."""
+    names = {r['measure']: {'kind': 'counted'} for r in records}
+    read = [r for r in records if r.get('number') is not None]
+    least = MIN_SYSTEM_NUMBERS if read and all(r.get('system_number') for r in read) else MIN_NUMBERED
+    if len(read) < least:
+        return names
+    explained = []
+    misreads, problems, _ = sequence(records, explained)
+    pairs = len(read) - len(misreads) - 1
+    if len(problems) >= UNRELIABLE and pairs - len(problems) < AGREE * pairs:
+        return names
+    ignored = {m for m, _ in misreads}
+    anchors = [(i, r['number']) for i, r in enumerate(records)
+               if r.get('number') is not None and r['measure'] not in ignored]
+    short = short_bars(records)
+
+    def special(i, following):
+        r = records[i]
+        if i == 0:
+            return {'kind': 'pickup'}
+        if records[i - 1].get('ending_strokes', 1) >= 2 and r.get('ending_strokes', 1) < 2:
+            return {'kind': 'pickup', 'before': following}
+        return {'kind': 'short', 'after': following - 1}
+
+    def forward(start, end, number, skipped):
+        out = {}
+        for i in range(start, end):
+            m = records[i]['measure']
+            if m in skipped:
+                out[m] = special(i, number)
+            else:
+                out[m] = {'kind': 'number', 'number': number}
+                number += 1
+        return out
+
+    def backward(start, end, number, skipped):
+        out = {}
+        for i in range(end - 1, start - 1, -1):
+            m = records[i]['measure']
+            if m in skipped:
+                out[m] = special(i, number)
+            else:
+                number -= 1
+                if number == 0 and i == 0:
+                    out[m] = {'kind': 'pickup'}
+                elif number <= 0:
+                    return {}  # The whole prefix is uncertain when it goes below zero.
+                else:
+                    out[m] = {'kind': 'number', 'number': number}
+        return out
+
+    first, number = anchors[0]
+    names.update(backward(0, first, number, short))
+    for (left, number), (right, following) in zip(anchors, anchors[1:]):
+        skipped = {records[i]['measure'] for i in range(left + 1, right)
+                   if records[i]['measure'] in explained}
+        if following > number and right - left - len(skipped) == following - number:
+            names.update(forward(left, right, number, skipped))
+        else:
+            end = left + 1
+            while end < right and records[end]['row'] == records[left]['row']:
+                end += 1
+            start = right
+            while start > left + 1 and records[start - 1]['row'] == records[right]['row']:
+                start -= 1
+            ahead = forward(left, end, number, short - {records[left]['measure']})
+            behind = backward(start, right, following, short)
+            for m in ahead.keys() | behind.keys():
+                if m not in ahead or m not in behind or ahead[m] == behind[m]:
+                    names[m] = ahead.get(m, behind.get(m))
+    last, number = anchors[-1]
+    names.update(forward(last, len(records), number, short - {records[last]['measure']}))
+    # A read number is always its anchor's own name, including at a replay.
+    for i, number in anchors:
+        names[records[i]['measure']] = {'kind': 'number', 'number': number}
+    return names
 
 
 def check(records, report, run_dir=None, fonts=None):
@@ -413,7 +528,8 @@ def check(records, report, run_dir=None, fonts=None):
         report.stage('numbers', **facts)
         return facts
 
-    misreads, problems, proven = sequence(records)
+    found = []
+    misreads, problems, proven = sequence(records, found)
     values = [r['number'] for r in read]
     facts.update(font=font, numbers_read=f'{len(read)} of {len(numbered)} numbered measures '
                  f'({values[0]}..{values[-1]} in playback order)',
@@ -430,9 +546,11 @@ def check(records, report, run_dir=None, fonts=None):
         report.warn('numbers', f'measure numbers could not be read reliably ({len(read)} of {len(numbered)} read, '
                     f'only {pairs - len(problems)} of {pairs} steps between readings follow the measure order): the '
                     'count was not checked against the printed numbers.')
-        problems, proven = [], set()
+        problems, proven, found = [], set(), []
     for message in problems:
         report.warn('numbers', message)
+    note_short_bars(records, found, report)
+    facts['unnumbered_short_bars'] = found
     facts['proven_single'] = sorted(proven)
     report.stage('numbers', **{k: v for k, v in facts.items() if k != 'proven_single'})
     if run_dir is not None and shown:

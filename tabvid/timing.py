@@ -107,12 +107,28 @@ class Run:
         self.delay = 0.5 / self.fps - SOURCE_FRAME     # frame i / fps -> the moment it shows
         rng = self.config.get('range') or {}
         self.offset = float(rng.get('start') or 0)
+        self._geometry()
+
+    def _geometry(self):
         # measure geometry per row: [(index, start x, end x)] in row (strip) coordinates
         self.geometry = {}
         for i, m in enumerate(self.measures):
             x0 = m['row_x0'] + m.get('staff_x0', 0)
             x1 = m['row_x0'] + m.get('staff_x1', m.get('width', 0))
             self.geometry.setdefault(m['row'], []).append((i, x0, max(x1, x0 + 1)))
+
+    def restore_rows(self, edited):
+        """Give restored rows their own pipeline geometry and stop treating them as replays."""
+        sources = {n for record in edited for n in record['from']}
+        replayed = _json(self.dir / 'measures-replayed.json', []) or []
+        restored = sorted({m['row'] for m in replayed if m['measure'] in sources})
+        for row in restored:
+            position = max((i + 1 for i, m in enumerate(self.measures) if m['row'] < row), default=0)
+            self.measures[position:position] = [m for m in replayed if m['row'] == row]
+        self.replays = [(row, original) for row, original in self.replays if row not in restored]
+        if restored:
+            self._geometry()
+        return restored
 
     def screens(self):
         """What the video shows, in time order: [{'row': geometry row, 'shift': x of the screen in the row,
@@ -420,10 +436,14 @@ def build(run_dir, use_cursor=True):
     'measures': [{'n', 'spans': [[s, e], ...]}], 'lines': [{'measures': [first n, last n], 'spans'}],
     'facts'}. Times are seconds of the cut video (the local copy). 'how' None: no usable timing."""
     run = Run(run_dir)
+    edited = _json(run.dir / 'measures-edited.json')
+    edit_facts = ({'edits': {'measures': len(edited), 'restored_rows': run.restore_rows(edited)}}
+                  if edited is not None else {})
     base = {'version': VERSION, 'offset': run.offset, 'layout': run.config.get('layout', 'as played')}
     screens = run.screens() if run.measures else []
     if not screens:
-        return {**base, 'how': None, 'measures': [], 'lines': [], 'facts': {'why': 'no rows or measures'}}
+        return {**base, 'how': None, 'measures': [], 'lines': [],
+                'facts': {'why': 'no rows or measures', **edit_facts}}
     stacked = any('page' in r for r in run.rows)
     fallback = scroll_track(run, screens) if run.scrolling else row_track(run, screens)
     rough = measure_spans(fallback, len(run.measures))
@@ -445,9 +465,19 @@ def build(run_dir, use_cursor=True):
     if not spans:
         how, samples, spans = ('views' if run.scrolling else 'rows'), fallback, rough
     filled = fill(spans)
-    if filled:
-        facts['filled'] = [run.measures[i]['measure'] for i in filled]
     measures = [{'n': m['measure'], 'spans': s} for m, s in zip(run.measures, spans)]
+    filled_numbers = {run.measures[i]['measure'] for i in filled}
+    if edited is not None:
+        by_number = {m['n']: m['spans'] for m in measures}
+        measures = [{'n': m['measure'],
+                     'spans': _merge((s for n in m['from'] for s in by_number[n]), slack=.05)}
+                    for m in edited]
+        filled = [m['measure'] for m in edited if filled_numbers.intersection(m['from'])]
+    else:
+        filled = [run.measures[i]['measure'] for i in filled]
+    if filled:
+        facts['filled'] = filled
+    facts.update(edit_facts)
     lines, first = [], 0
     per_line = run.per_line if sum(run.per_line) == len(measures) else []
     for count in per_line:
@@ -506,7 +536,7 @@ def _merge(spans, slack=1.0):
 
 
 INPUTS = ('rows.json', 'views.json', 'measures.json', 'replays.json', 'report.json', 'config.json',
-          'frames/frames.json')
+          'frames/frames.json', 'edits.json', 'measures-edited.json', 'measures-replayed.json')
 
 
 def code_version():

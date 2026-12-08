@@ -196,9 +196,12 @@ def _merge(run_dir, a, b, images):
     return record, image
 
 
-def apply(run_dir, records, rows, edits, report):
-    """Return new, renumbered records; the pipeline's records and images stay untouched."""
+def apply(run_dir, records, rows, edits, report, makers=None):
+    """Return new, renumbered records; the pipeline's records and images stay untouched.
+    `makers` (undo): a dict filled with, per applied edit id, the ids of the edits that made the records it matched
+    (a join's record, a restored row's records, and theirs in turn); nothing is written then."""
     result = [dict(deepcopy(r), **{'from': [r['measure']]}) for r in records]
+    made = [set() for _ in result]       # per record: the edits that made it
     applied, skipped, not_needed, images = [], [], [], {}
     replayed = None
     dropped_rows = set()
@@ -226,26 +229,36 @@ def apply(run_dir, records, rows, edits, report):
                             for i in selected]
                 position = max((i + 1 for i, r in enumerate(result) if r['row'] < row), default=0)
                 result[position:position] = restored
+                made[position:position] = [{edit_id} for _ in restored]
                 applied.append(edit_id)
+                if makers is not None:
+                    makers[edit_id] = set()
                 continue
             selected = _match(result, rows, edit)
+            parents = set().union(*(made[i] for i in selected))
             if edit['action'] == 'merge':
                 if len(selected) != 2 or selected[1] != selected[0] + 1:
                     raise _SkippedEdit('target measures were changed by an earlier edit')
                 a, b = (result[i] for i in selected)
                 merged, image = _merge(run_dir, a, b, images)
                 result[selected[0]:selected[1] + 1] = [merged]
+                made[selected[0]:selected[1] + 1] = [parents | {edit_id}]
                 images[tuple(merged['from'])] = image
             else:
                 chosen = set(selected)
                 result = [r for i, r in enumerate(result) if i not in chosen]
+                made = [m for i, m in enumerate(made) if i not in chosen]
             applied.append(edit_id)
+            if makers is not None:
+                makers[edit_id] = parents
         except _SkippedEdit as error:
             skipped.append(edit_id)
             description = _description(edit) if isinstance(edit, dict) else 'invalid edit'
             report.warn('edits', f'edit {edit_id} ({description}): no longer matches the sheet '
                         f'({error}); skipped.')
 
+    if makers is not None:
+        return result
     in_row = {}
     for number, record in enumerate(result, 1):
         record['measure'] = number
@@ -262,6 +275,23 @@ def apply(run_dir, records, rows, edits, report):
     report.stage('edits', applied=applied, skipped=skipped or 'none',
                  **({'not_needed': not_needed} if not_needed else {}))
     return result
+
+
+def keep_broken(run_dir, data):
+    """Keep a damaged edits.json's bytes: edits.broken.json, else the first free edits.broken-2.json, -3, ...
+    An earlier backup is never overwritten; bytes already kept in one are not copied again. Returns its name."""
+    run_dir = Path(run_dir)
+    number = 1
+    while True:
+        name = 'edits.broken.json' if number == 1 else f'edits.broken-{number}.json'
+        try:
+            with (run_dir / name).open('xb') as out:
+                out.write(data)
+            return name
+        except FileExistsError:
+            if (run_dir / name).read_bytes() == data:
+                return name
+            number += 1
 
 
 def _clear_output(run_dir):
@@ -303,7 +333,7 @@ def apply_file(run_dir, report):
         if reading_edits:
             try:
                 # Copy bytes, even when reading text or decoding JSON failed.
-                (run_dir / 'edits.broken.json').write_bytes(path.read_bytes())
+                keep_broken(run_dir, path.read_bytes())
             except OSError as backup_error:
                 recovery = f'; the recovery copy could not be saved ({backup_error})'
         try:
@@ -313,6 +343,292 @@ def apply_file(run_dir, report):
         report.warn('edits', f'edits.json could not be read or applied ({error}{recovery}); '
                     'the sheet is built without your edits.')
         return None
+
+
+def _read_saved(run_dir):
+    """Read the document and its byte revision together, including damaged files."""
+    import hashlib
+    try:
+        data = (Path(run_dir) / 'edits.json').read_bytes()
+    except FileNotFoundError:
+        return {'edits': []}, '', False
+    revision = hashlib.sha1(data).hexdigest()
+    try:
+        document = json.loads(data)
+        if not isinstance(document, dict) or not isinstance(document.get('edits'), list):
+            raise ValueError('Missing edits list')
+        return document, revision, False
+    except (ValueError, UnicodeError):
+        return {'edits': []}, revision, True
+
+
+def _read_records(run_dir):
+    path = Path(run_dir) / 'measures-edited.json'
+    if not path.exists():
+        path = Path(run_dir) / 'measures.json'
+    return json.loads(path.read_text())
+
+
+def targets(run_dir):
+    """Describe the measures on the current sheet and the saved changes to it."""
+    from .timing import replays_of
+    from .numbers import printed_names
+    from .web.plain import explain_one
+    run_dir = Path(run_dir)
+    document, revision, broken = _read_saved(run_dir)
+    records = _read_records(run_dir)
+    rows = json.loads((run_dir / 'rows.json').read_text())
+    config = json.loads((run_dir / 'config.json').read_text())
+    report_path = run_dir / 'report.json'
+    report = json.loads(report_path.read_text()) if report_path.exists() else {}
+    facts = report.get('stages', {}).get('edits', {})
+    scrolling = any(r.get('scroll') for r in rows)
+    original = json.loads((run_dir / 'measures.json').read_text())
+    replay_path = run_dir / 'measures-replayed.json'
+    replayed = json.loads(replay_path.read_text()) if replay_path.exists() else []
+    original_names = printed_names(original)
+    by_position = {(r['row'], r['in_row']): r['measure'] for r in original}
+    repeat_names = {}
+    played = list(original)
+    for r in replayed:
+        source = by_position.get((r.get('replay_of'), r['in_row']))
+        name = original_names.get(source, {'kind': 'counted'})
+        repeat_names[r['measure']] = {**name, 'repeat': True}
+        # Replays carry the original's print, even when its own digits were unread.
+        played.append({**r, 'number': name.get('number'),
+                       'system_number': True} if name['kind'] == 'number' else r)
+    source_names = printed_names(sorted(played, key=lambda r: (r['row'], r['in_row'])))
+    source_names.update(repeat_names)
+    measures = []
+    for i, record in enumerate(records):
+        sources = record.get('from', [record['measure']])
+        following = records[i + 1] if i + 1 < len(records) else None
+        combined = sources + following.get('from', [following['measure']]) if following else []
+        join = bool(following and record['row'] == following['row']
+                    and record.get('slot', 0) == following.get('slot', 0)
+                    and combined == list(range(combined[0], combined[-1] + 1)))
+        parts = [source_names.get(n, {'kind': 'counted'}) for n in sources]
+        printed = parts[0] if len(parts) == 1 else {'kind': 'joined', 'parts': parts}
+        measures.append({'n': record['measure'], 'row': record['row'], 'from': sources, 'printed': printed,
+                         'can': {'drop_row': not scrolling, 'drop_measures': True, 'join_next': join}})
+    def counted(name):
+        return name['kind'] == 'counted' or any(counted(p) for p in name.get('parts', []))
+
+    def known(name):
+        return any(known(p) for p in name['parts']) if name['kind'] == 'joined' else name['kind'] != 'counted'
+
+    counted_spans = []
+    for item in measures:
+        if counted(item['printed']):
+            if counted_spans and counted_spans[-1][1] == item['n'] - 1:
+                counted_spans[-1][1] = item['n']
+            else:
+                counted_spans.append([item['n'], item['n']])
+    numbering = ('counted' if not any(known(m['printed']) for m in measures) else
+                 'partly' if counted_spans else 'printed')
+    saved = []
+    restores = {}
+    for edit in document['edits']:
+        if not isinstance(edit, dict):
+            saved.append({'id': 'unknown', 'action': None, 'text': 'Invalid edit', 'state': 'pending'})
+            continue
+        edit_id = edit.get('id', 'unknown')
+        state = next((state for state in ('applied', 'skipped', 'not_needed')
+                      if isinstance(facts.get(state), list) and edit_id in facts[state]), 'pending')
+        item = {'id': edit_id, 'action': edit.get('action'),
+                'text': edit.get('label') or _description(edit), 'state': state}
+        if state == 'skipped':
+            warning = next((w for w in report.get('warnings', []) if w.get('stage') == 'edits'
+                            and w.get('message', '').startswith(f'edit {edit_id} (')), None)
+            if warning:
+                item['warning'] = explain_one('edits', warning['message'])['text']
+        saved.append(item)
+        if edit.get('action') == 'restore_row':
+            try:
+                restores[_match_row(rows, edit)['row']] = edit_id
+            except _SkippedEdit:
+                pass
+    by_row = {r['row']: r for r in rows}
+    replays = []
+    if config.get('layout') != 'as played':
+        for row, original in replays_of(run_dir):
+            count = sum(r['row'] == row for r in replayed)
+            if count and row in by_row:
+                replays.append({'row': row, 'of': original, 'seconds': by_row[row]['seconds'],
+                                'measures': count, 'restored': restores.get(row)})
+    return {'revision': revision, 'broken': broken, 'scrolling': scrolling,
+            'numbering': numbering, 'counted_spans': counted_spans,
+            'layout': config.get('layout', 'as played'), 'edits': saved,
+            'measures': measures, 'replays': replays}
+
+
+def make_edit(run_dir, action, measures=None, rows=None):
+    """Build exact anchors from the page's numbers, refusing unavailable actions."""
+    run_dir = Path(run_dir)
+    from .web.plain import printed_text
+    view = targets(run_dir)
+    if view['broken']:
+        raise ValueError('Your edits could not be read; start over to make changes.')
+    row_records = json.loads((run_dir / 'rows.json').read_text())
+    by_row = {r['row']: r for r in row_records}
+
+    def selection(values, noun):
+        if not isinstance(values, list) or not values or any(type(n) is not int for n in values) \
+                or len(set(values)) != len(values):
+            raise ValueError(f'Choose the {noun} to change.')
+        return values
+
+    def anchored(row_number, label):
+        row = by_row[row_number]
+        anchor = {'seconds': list(row['seconds'])}
+        if 'slot' in row:
+            anchor['slot'] = row['slot']
+        # the time in the video, as YouTube shows it (rows.json counts from the start of the sheet's range)
+        start = (json.loads((run_dir / 'config.json').read_text()).get('range') or {}).get('start') or 0
+        minutes, seconds = divmod(int(row['seconds'][0] + start), 60)
+        return {'action': action, 'row': anchor, 'label': f'{label} ({minutes}:{seconds:02d})'}
+
+    if action == 'restore_row':
+        chosen = selection(rows, 'rows')
+        available = {r['row']: r for r in view['replays']}
+        if any(n not in available or available[n]['restored'] is not None for n in chosen):
+            raise ValueError('Choose a replay row that has not already been restored.')
+        return [anchored(n, f'Restored row {n}') for n in chosen]
+    if action not in ('drop_row', 'drop_measures', 'merge'):
+        raise ValueError('Choose a supported change to the sheet.')
+    numbers = selection(measures, 'measures')
+    records = _read_records(run_dir)
+    positions = {r['measure']: i for i, r in enumerate(records)}
+    if any(n not in positions for n in numbers):
+        raise ValueError('One of those measures is no longer on the sheet.')
+    selected = [records[positions[n]] for n in numbers]
+    if len({r['row'] for r in selected}) != 1 or len({r.get('slot', 0) for r in selected}) != 1:
+        raise ValueError('Choose measures in one row.')
+    indices = [positions[n] for n in numbers]
+    if indices != list(range(indices[0], indices[0] + len(indices))):
+        raise ValueError('Choose consecutive measures in their sheet order.')
+    if action == 'drop_row':
+        if view['scrolling']:
+            raise ValueError('A scrolling sheet allows removing measures, not the whole strip.')
+        if len(numbers) != 1:
+            raise ValueError('Choose one measure of the row to remove.')
+        label = f'Removed row {selected[0]["row"]}'
+    elif action == 'merge':
+        if len(numbers) != 2 or not view['measures'][indices[0]]['can']['join_next']:
+            raise ValueError('Choose exactly two neighbouring measures that can be joined.')
+        label = f'Joined measures {numbers[0]} and {numbers[1]}'
+    else:
+        sources = [n for r in selected for n in r.get('from', [r['measure']])]
+        if sources != list(range(sources[0], sources[-1] + 1)):
+            raise ValueError('Those measures have music removed between them; remove them separately.')
+        label = (f'Removed measure {numbers[0]}' if len(numbers) == 1 else
+                 'Removed measures ' + ', '.join(str(n) for n in numbers))
+    if action in ('merge', 'drop_measures'):
+        def known(name):
+            return any(known(p) for p in name['parts']) if name['kind'] == 'joined' else name['kind'] != 'counted'
+
+        names = [view['measures'][i]['printed'] for i in indices]
+        labels = [printed_text(name, n) for name, n in zip(names, numbers)]
+        if any(known(name) for name in names):
+            verb = 'Joined' if action == 'merge' else 'Removed'
+            if all(name['kind'] == 'number' for name in names):
+                noun = 'measure' if len(names) == 1 else 'measures'
+                label = f'{verb} {noun} ' + ' and '.join(labels)
+            elif len(names) == 1:
+                noun = ('measures ' if '–' in labels[0] else 'measure ') if names[0]['kind'] == 'joined' else ''
+                label = f'{verb} {noun}' + labels[0]
+            else:
+                label = f'{verb} ' + ' and '.join(
+                    f'measure {text}' if name['kind'] in ('number', 'counted', 'joined') else text
+                    for name, text in zip(names, labels))
+    edit = anchored(selected[0]['row'], label)
+    if action != 'drop_row':
+        edit['x'] = [[r['row_x0'], r['row_x1']] for r in selected]
+    return [edit]
+
+
+def _check_revision(run_dir, revision, allow_broken=False):
+    document, current, broken = _read_saved(run_dir)
+    if revision != current:
+        raise ValueError('This sheet changed in another window; reload it.')
+    if broken and not allow_broken:
+        raise ValueError('Your edits could not be read; start over to make changes.')
+    return document, broken
+
+
+def _highest_id(document):
+    import re
+    numbers = [int(found[1]) for e in document['edits'] if isinstance(e, dict)
+               and (found := re.fullmatch(r'e(\d+)', str(e.get('id', ''))))]
+    return max([document.get('last_id', 0), *numbers])
+
+
+def _write_saved(run_dir, document):
+    """Replace the whole document, so readers always see a complete version."""
+    from datetime import datetime, timezone
+    import os
+    import subprocess
+    import tempfile
+    document['made'] = datetime.now(timezone.utc).isoformat()
+    try:
+        document['code'] = subprocess.check_output(
+            ['git', 'rev-parse', '--short', 'HEAD'], cwd=Path(__file__).resolve().parents[1],
+            text=True, stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.CalledProcessError):
+        document['code'] = 'unknown'
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', dir=run_dir, prefix='.edits-', suffix='.json',
+                                         delete=False) as out:
+            temporary = Path(out.name)
+            out.write(json.dumps(document, indent=2) + '\n')
+            out.flush()
+            os.fsync(out.fileno())
+        temporary.replace(Path(run_dir) / 'edits.json')
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def add(run_dir, new_edits, revision):
+    """Append changes with permanent ids; preserve the rest of the saved document."""
+    document, _ = _check_revision(run_dir, revision)
+    number = _highest_id(document)
+    for edit in new_edits:
+        number += 1
+        document['edits'].append({**deepcopy(edit), 'id': f'e{number}'})
+    document['last_id'] = number
+    _write_saved(run_dir, document)
+
+
+def _dependencies(run_dir, edits):
+    """Per applied edit, the edits that made the records it matched: the rebuild's own matching (`apply`),
+    run without writing anything."""
+    run_dir = Path(run_dir)
+    records = json.loads((run_dir / 'measures.json').read_text())
+    rows = json.loads((run_dir / 'rows.json').read_text())
+    makers = {}
+    apply(run_dir, records, rows, edits, Report(run_dir), makers)
+    return makers
+
+
+def undo(run_dir, edit_id, revision):
+    """Remove a change and any later change that used music it created."""
+    document, _ = _check_revision(run_dir, revision)
+    saved = document['edits']
+    if not any(isinstance(e, dict) and e.get('id') == edit_id for e in saved):
+        raise KeyError('That edit is no longer on the sheet.')
+    dependencies = _dependencies(run_dir, saved)
+    removed = {edit_id}
+    for edit in saved:
+        if isinstance(edit, dict) and dependencies.get(edit.get('id'), set()) & removed:
+            removed.add(edit['id'])
+    undone = [e for e in saved if isinstance(e, dict) and e.get('id') in removed]
+    document['last_id'] = _highest_id(document)
+    document['edits'] = [e for e in saved if not isinstance(e, dict) or e.get('id') not in removed]
+    _write_saved(run_dir, document)
+    return {'undone': [e['id'] for e in undone],
+            'also': [e.get('label') or _description(e) for e in undone if e['id'] != edit_id]}
 
 
 def main(argv=None):
