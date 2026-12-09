@@ -97,7 +97,8 @@ def test_video_info_suggests_title_and_artist_and_finds_an_earlier_sheet(server,
     monkeypatch.setattr(type(app), '_ytdlp_json', lambda self, url: {
         'title': 'White Christmas - Fingerstyle Guitar Tab', 'channel': 'Shin Izumi', 'duration': 201, 'thumbnail': 'https://i.ytimg.com/x.jpg'})
     info = request(srv, 'GET', '/api/video-info?url=https://youtu.be/abcdefghijk')[1]
-    assert info['found'] and info['title'] == 'White Christmas' and info['artist'] == 'Shin Izumi' and info['duration'] == 201
+    assert info['found'] and info['title'] == 'White Christmas' and info['duration'] == 201
+    assert info['channel'] == 'Shin Izumi' and 'artist' not in info and info['artist_guess'] is None   # artist starts empty
     assert info['existing'] is None
     make_sheet(app.sheets)                       # its video_id is abcdefghijk
     assert request(srv, 'GET', '/api/video-info?url=https://youtu.be/abcdefghijk')[1]['existing']['name'] == 'song'
@@ -222,6 +223,45 @@ def wait(srv, name, until=lambda p: not p['running'], timeout=20):
 
 FORM = {'url': 'https://youtu.be/abcdefghijk', 'title': 'Just the Way You Are', 'artist': 'B. Joel',
         'start': '0:30', 'end': ''}
+
+
+def test_artist_guessed_only_where_the_title_marks_a_name():
+    from tabvid.web.server import guess_artist
+    assert guess_artist('Andantino in Am - F. Carulli') == {'artist': 'F. Carulli', 'title': 'Andantino in Am'}
+    assert guess_artist('J.S. Bach - Prelude in C') == {'artist': 'J.S. Bach', 'title': 'Prelude in C'}
+    assert guess_artist('Etude in Am (F. Carulli)') == {'artist': 'F. Carulli', 'title': 'Etude in Am'}
+    assert guess_artist('Here, There and Everywhere (The Beatles)')['artist'] == 'The Beatles'
+    assert guess_artist('Yesterday by The Beatles') == {'artist': 'The Beatles', 'title': 'Yesterday'}
+    for title in ('Ed Sheeran - The A Team', 'Off My Face - Justin Bieber',   # which side of a plain dash: unknown
+                  'Bach: Prelude in C', 'White Christmas', 'Song (Live)', 'Stand by Me', 'Sicilienne Op.78 (No. 2)'):
+        assert guess_artist(title) is None, title
+
+
+def test_video_info_suggests_an_artist_from_the_title(server, monkeypatch):
+    srv, app = server
+    monkeypatch.setattr(type(app), '_ytdlp_json', lambda self, url: {
+        'title': 'Andantino in Am - F. Carulli (Slow version) | Classical Guitar TAB', 'channel': 'Sky Guitar'})
+    info = request(srv, 'GET', '/api/video-info?url=https://youtu.be/abcdefghijk')[1]
+    assert info['title'] == 'Andantino in Am - F. Carulli' and info['channel'] == 'Sky Guitar'
+    assert info['artist_guess'] == {'artist': 'F. Carulli', 'title': 'Andantino in Am'}
+
+
+def test_the_channel_is_kept_for_the_app_and_never_printed(stub_server):
+    srv, app = stub_server
+    status, data, _ = request(srv, 'POST', '/api/sheets', {**FORM, 'artist': '', 'channel': 'Sky Guitar'})
+    assert status == 200
+    folder = app.sheets / data['name']
+    assert json.loads((folder / 'web.json').read_text())['channel'] == 'Sky Guitar'
+    wait(srv, data['name'])
+    argv = json.loads((folder / 'argv.json').read_text())
+    assert '--artist' not in argv and 'Sky Guitar' not in argv
+    sheet = request(srv, 'GET', f'/api/sheets/{data["name"]}')[1]
+    assert sheet['channel'] == 'Sky Guitar' and sheet['artist'] == ''
+    old = make_sheet(app.sheets, name='old', artist='F Carulli, Sky Guitar')     # sheets from before: as they were
+    assert 'channel' not in app.summary(old) and app.summary(old)['artist'] == 'F Carulli, Sky Guitar'
+    status, data, _ = request(srv, 'POST', '/api/sheets', {**FORM, 'url': '', 'file': 'Lesson.mp4', 'title': 'Lesson',
+                                                           'channel': 'Not YouTube'})
+    assert status == 200 and 'channel' not in json.loads((app.sheets / data['name'] / 'web.json').read_text())
 
 
 def test_a_new_sheet_from_link_to_pdf(stub_server):

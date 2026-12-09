@@ -687,7 +687,7 @@ screens[''] = async function home() {
   if (last) continueStrip.replaceWith(h('section', { class: 'wrap cont' },
     h('span', { class: 'lbl' }, 'Continue playing'), cover(last),
     h('div', { style: 'min-width:0' }, h('a', { class: 't serif', href: openLink(last) }, last.title),
-      h('div', { class: 'meta' }, [last.artist, last.pages && plural(last.pages, 'page')].filter(Boolean).join(' · '),
+      h('div', { class: 'meta' }, [byline(last), last.pages && plural(last.pages, 'page')].filter(Boolean).join(' · '),
         last.counts.check ? [' · ', h('span', { class: 'status check' }, last.counts.check + ' to check')] : null)),
     h('span', { class: 'spacer' }),
     last.source !== 'pdf' && h('a', { class: 'button', href: '#/sheet/' + enc(last.name) }, 'Open sheet'),
@@ -696,7 +696,7 @@ screens[''] = async function home() {
   search.classList.toggle('hidden', sheets.length < 2);
   const draw = () => {
     const q = search.value.trim().toLowerCase();
-    const shown = sheets.filter(s => !q || (s.title + ' ' + s.artist).toLowerCase().includes(q));
+    const shown = sheets.filter(s => !q || (s.title + ' ' + byline(s)).toLowerCase().includes(q));
     list.replaceChildren(...shown.map(sheetCard));
     if (!shown.length) list.append(h('div', { class: 'empty', style: 'grid-column:1/-1' },
       sheets.length ? `No song matches “${search.value.trim()}”.`
@@ -705,6 +705,8 @@ screens[''] = async function home() {
   search.addEventListener('input', draw);
   draw();
 };
+
+const byline = s => [s.artist, s.channel].filter(Boolean).join(' · ');
 
 function sheetCard(sheet) {
   const card = h('article', { class: 'sheet' });
@@ -723,7 +725,7 @@ function sheetCard(sheet) {
   };
   card.append(cover(sheet, { busy: sheet.state === 'running' }),
     h('a', { class: 't serif', href: openLink(sheet) }, sheet.title),
-    h('div', { class: 'a', title: sheet.artist }, sheet.artist || ' '),
+    h('div', { class: 'a', title: byline(sheet) }, byline(sheet) || ' '),
     h('div', { class: 'm' }, sheet.pages ? h('span', {}, plural(sheet.pages, 'page')) : null,
       sheet.source === 'pdf' ? h('span', { class: 'tag', title: 'A PDF you opened: play mode only' }, 'PDF') : statusLine(sheet)),
     acts);
@@ -832,7 +834,7 @@ screens.new = async function detailsScreen(link) {
       h('div', { role: 'radiogroup', 'aria-labelledby': 'repeats' }, h('h2', { id: 'repeats' }, 'Repeats'), layout('as played'), layout('as written'))),
     h('div', { class: 'foot' }, go, h('span', { class: 'muted small' }, file ? 'The file is copied after this step.' : 'The video downloads after this step.')));
   app.append(stepsBar(1, backLink('#/', 'Cancel')), h('div', { class: 'wrap details' }, picture, form));
-  let again = false;
+  let again = false, channel = '';
 
   if (file) {
     fields.title.value = file.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ');
@@ -845,11 +847,18 @@ screens.new = async function detailsScreen(link) {
       if (!document.body.contains(form)) return;
       if (info.found) {
         if (!fields.title.value) fields.title.value = info.title;
-        if (!fields.artist.value) fields.artist.value = info.artist;
-        artistHint.textContent = 'We used the channel’s name. Add the composer if you like.';
+        channel = info.channel || '';
+        const guess = info.artist_guess;
+        if (guess && !fields.artist.value) {
+          const use = h('button', { type: 'button', class: 'link', onclick: () => {
+            if (fields.title.value === info.title) fields.title.value = guess.title;
+            fields.artist.value = guess.artist; artistHint.textContent = 'Printed under the title.';
+          } }, 'Use it');
+          artistHint.replaceChildren('From the video’s title: ', h('b', {}, guess.artist), '. ', use);
+        }
         lede.textContent = 'We filled these in from the video. Change anything you like.';
         picture.replaceChildren(info.thumbnail ? h('img', { src: info.thumbnail, alt: '', referrerpolicy: 'no-referrer' }) : h('div', { class: 'file' }, ''),
-          h('figcaption', {}, h('b', {}, 'On YouTube: '), `“${info.video_title}”`, info.artist ? ` · ${info.artist}` : '',
+          h('figcaption', {}, h('b', {}, 'On YouTube: '), `“${info.video_title}”`, info.channel ? ` · ${info.channel}` : '',
             info.duration ? ` · ${clock(Math.round(info.duration))}` : ''));
       } else if (info.bot_check || info.youtube_problem) {
         lede.replaceChildren('We could not read the video\u2019s details, and the download would likely fail too. ',
@@ -886,6 +895,7 @@ screens.new = async function detailsScreen(link) {
     const body = Object.fromEntries(Object.entries(fields).map(([k, el]) => [k, el.value.trim()]));
     body.layout = $('input[name=layout]:checked', form).value;
     if (again) body.again = true;
+    if (channel) body.channel = channel;
     if (file) body.file = file.name; else body.url = url;
     go.disabled = true;
     try {
@@ -976,7 +986,7 @@ screens.sheet = async function sheetScreen(name) {
 
   const pdf = () => `/files/${enc(name)}/sheet.pdf?v=${sheet.updated}`;
   const head = h('div', { class: 'wrap sheet-head' }, backLink('#/', 'Your sheets'),
-    h('h1', { class: 'serif', id: 'sheet-title' }, sheet.title), sheet.artist && h('span', { class: 'who' }, sheet.artist),
+    h('h1', { class: 'serif', id: 'sheet-title' }, sheet.title), byline(sheet) && h('span', { class: 'who' }, byline(sheet)),
     h('button', { type: 'button', class: 'quiet icon', title: 'Change title and artist', 'aria-label': 'Change title and artist', onclick: () => editInfo() }, icon('edit')),
     h('span', { class: 'spacer' }),
     sheet.pdf && h('button', { type: 'button', onclick: () => printPdf(pdf()) }, icon('print'), 'Print'),
@@ -1535,7 +1545,7 @@ screens.play = async function playScreen(name) {
     title: 'Play along: the video beside the sheet (K plays and pauses)', onclick: () => setAlong(!along) }, icon('video'), 'Play along');
   const bar = h('div', { class: 'play-bar band' },
     h('a', { class: 'button quiet', href: back }, icon('back'), sheet.source === 'pdf' ? 'Your sheets' : 'Sheet'),
-    h('span', { class: 'serif t' }, sheet.title), sheet.artist && h('span', { class: 'who' }, sheet.artist),
+    h('span', { class: 'serif t' }, sheet.title), byline(sheet) && h('span', { class: 'who' }, byline(sheet)),
     h('span', { class: 'spacer' }),
     h('button', { type: 'button', class: 'quiet icon', 'aria-label': 'Previous page', onclick: () => turn(-1, true) }, icon('prev')), counter,
     h('button', { type: 'button', class: 'quiet icon', 'aria-label': 'Next page', onclick: () => turn(1, true) }, icon('next')),
@@ -2245,7 +2255,7 @@ screens.make = async function makeScreen(name) {
   document.title = sheet.title + ' · Vid2Tab';
   const bar = h('div');
   const title = h('h1', { class: 'serif' }, sheet.title);
-  const sub = h('div', { class: 'muted' }, sheet.artist);
+  const sub = h('div', { class: 'muted' }, byline(sheet));
   const steps = h('ul', { class: 'jobs' });
   const message = h('div');
   const buttons = h('div', { class: 'row' });

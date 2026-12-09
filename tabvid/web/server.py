@@ -183,6 +183,36 @@ def clean_title(raw):
     return title or raw.strip()
 
 
+_NAME = r"[A-ZÀ-Þ][\w'’.-]*(?:\s+(?:[A-ZÀ-Þ][\w'’.-]*|de|da|van|von|der|di|la|le))*"   # "The Beatles", "Carl von Weber"
+# bracketed or "by" words that are not a name: "Song (Live)", "Stand by Me"
+_NOT_NAMES = {'live', 'remastered', 'remaster', 'acoustic', 'instrumental', 'demo', 'intro', 'outro', 'remix', 'original',
+              'unplugged', 'reprise', 'edit', 'extended', 'full', 'solo', 'duet', 'theme', 'main theme', 'medley',
+              'me', 'you', 'him', 'her', 'us', 'them', 'myself', 'yourself', 'the sea', 'the river', 'night', 'day'}
+_INITIALED = r'(?:[A-Z]\.\s?)+[A-ZÀ-Þ][\w’\'-]+(?:\s+[A-ZÀ-Þ][\w’\'-]+)?'                   # "F. Carulli", "J.S. Bach"
+
+
+def guess_artist(title):
+    """An artist suggested from a cleaned video title, only where the title marks the name: in brackets
+    ('Etude in Am (F. Carulli)'), after 'by', or a dash side with an initial ('Andantino in Am - F. Carulli').
+    {'artist', 'title' (the title without it)} or None; the user accepts or ignores it, never filled silently."""
+    title = title.strip()
+    found = re.fullmatch(r'(.+?)\s*[(\[](' + _NAME + r')[)\]]\s*(.*)', title)
+    if found and not re.search(_VIDEO_WORDS, found[2], re.I) and len(found[2].split()) <= 4 \
+            and found[2].lower() not in _NOT_NAMES:
+        rest = (found[1] + (' ' + found[3] if found[3] else '')).strip(' -–—:')
+        return {'artist': found[2], 'title': rest} if rest else None
+    found = re.fullmatch(r'(.+?)\s+by\s+(' + _NAME + r')', title)
+    if found and len(found[2].split()) <= 4 and found[2].lower() not in _NOT_NAMES:
+        return {'artist': found[2], 'title': found[1].strip(' -–—:')}
+    parts = re.split(r'\s+[-–—]\s+', title)
+    if len(parts) == 2:
+        named = [re.fullmatch(_INITIALED, part) is not None for part in parts]
+        if named.count(True) == 1:
+            i = named.index(True)
+            return {'artist': parts[i], 'title': parts[1 - i]}
+    return None
+
+
 def read_json(path, default=None):
     try:
         return json.loads(path.read_text())
@@ -390,7 +420,9 @@ class App:
         folder.mkdir()
         if not source:
             source = str(folder / (UPLOAD_NAME + Path(file_name).suffix.lower()))
+        channel = (data.get('channel') or '').strip() if video_id else ''      # shown in the app only, not printed
         write_json(folder / 'web.json', {'source': source, 'video_id': video_id, 'title': title, 'artist': artist,
+                                         **({'channel': channel} if channel else {}),
                                          'start': data.get('start') or None, 'end': data.get('end') or None,
                                          'layout': _layout(data.get('layout')),
                                          'created': time.time(),
@@ -408,9 +440,9 @@ class App:
         return json.loads(done.stdout)
 
     def video_info(self, url):
-        """For the details step: (info, None) or (None, (status, error dict)). Info has the suggested title
-        and artist (the channel), the video's own title, length and thumbnail, and a sheet already made
-        from the same video."""
+        """For the details step: (info, None) or (None, (status, error dict)). Info has the suggested title,
+        an artist guessed from it (or None), the channel, the video's own title, length and thumbnail, and a
+        sheet already made from the same video."""
         from tabvid.intake import youtube_url
         try:
             source = youtube_url((url or '').strip())
@@ -426,8 +458,9 @@ class App:
             return {**info, 'found': False, 'bot_check': is_bot_check(str(error)) and not self.cookies(),
                     'youtube_problem': _problem(str(error)), 'signed_in': bool(self.cookies())}, None
         raw = data.get('title') or ''
-        return {**info, 'found': True, 'video_title': raw, 'title': clean_title(raw),
-                'artist': data.get('channel') or data.get('uploader') or '',
+        title = clean_title(raw)
+        return {**info, 'found': True, 'video_title': raw, 'title': title, 'artist_guess': guess_artist(title),
+                'channel': data.get('channel') or data.get('uploader') or '',
                 'duration': data.get('duration'), 'thumbnail': data.get('thumbnail')}, None
 
     def receive(self, folder, stream, length):
@@ -622,6 +655,7 @@ class App:
             'name': folder.name,
             'title': config.get('title') or web.get('title') or folder.name,
             'artist': config.get('artist') or web.get('artist') or '',
+            **({'channel': web['channel']} if web.get('channel') else {}),     # YouTube channel: app only
             'source': web.get('source', ''),
             'file': web.get('file'),
             'video_id': web.get('video_id', ''),

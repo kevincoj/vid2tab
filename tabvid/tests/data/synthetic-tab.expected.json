@@ -1,0 +1,23 @@
+{
+ "_made_by": "python -m tabvid tabvid/tests/data/synthetic-tab.mp4 --accept-guess on the Mac (2026-12-08); test_smoke_video.py compares",
+ "measures": 12,
+ "rows": [
+  4,
+  4,
+  4
+ ],
+ "widths": [
+  223,
+  220,
+  220,
+  220,
+  223,
+  220,
+  220,
+  220,
+  223,
+  220,
+  220,
+  220
+ ]
+}
