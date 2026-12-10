@@ -7,6 +7,16 @@ set -u
 main() {
     cd "$(dirname "$0")" || exit 1
 
+    running_port() {   # the port this folder's Vid2Tab answers on (/api/hello's root_id: other copies don't count)
+        local id port
+        id=$(printf '%s' "$(pwd -P)" | shasum -a 1 | cut -c1-12)
+        for port in $(seq 8765 8784); do
+            curl -s --max-time 1 "http://127.0.0.1:$port/api/hello" 2>/dev/null | grep -q "\"root_id\": \"$id\"" \
+                && { echo "$port"; return 0; }
+        done
+        return 1
+    }
+
     fail() { printf '\n%s\n' "$*" >&2; exit 1; }
 
     [ -d .git ] || fail "This copy of Vid2Tab was not installed with git, so it cannot update itself.
@@ -35,7 +45,7 @@ To throw away changes made here and update anyway: git reset --hard origin/HEAD 
         || fail "Could not update yt-dlp (no internet?)."
     echo "yt-dlp: $(.venv/bin/python -m yt_dlp --version), Deno: $(.venv/bin/deno --version 2>/dev/null | head -1 | cut -d' ' -f2)"
 
-    if curl -s --max-time 2 http://127.0.0.1:8765/ 2>/dev/null | grep -q 'Vid2Tab'; then
+    if running_port > /dev/null; then
         echo
         echo "Vid2Tab is running with the old version: close its Terminal window and double-click Vid2Tab.command again."
     fi

@@ -75,7 +75,11 @@ Control-click) Vid2Tab.command, choose **Open**, then **Open** again; macOS reme
 
 ## Update
 
-Double-click **Update Vid2Tab.command** (Mac) or **Update Vid2Tab.bat** (Windows). It gets the latest Vid2Tab, installs anything new it needs, and
+When a new version is out, Vid2Tab says so at the top of its page: click **Update**. Vid2Tab closes, updates in its
+window (keep that window open), starts again, and the page comes back by itself with the result. **Not now** hides
+the note until the next version.
+
+You can also update by hand: double-click **Update Vid2Tab.command** (Mac) or **Update Vid2Tab.bat** (Windows). It gets the latest Vid2Tab, installs anything new it needs, and
 always updates yt-dlp, the part that downloads from YouTube (YouTube changes often, so an update is the first
 thing to try when downloads stop working). Your sheets are not touched. On a Mac, if Vid2Tab was running,
 close its Terminal window and start it again afterwards. On Windows, the update closes Vid2Tab itself; start it
@@ -187,6 +191,9 @@ Other download errors: run **Update Vid2Tab** first.
   [Google's Privacy Policy](https://policies.google.com/privacy) (Vid2Tab uses YouTube's privacy-enhanced
   mode). Using YouTube means following [YouTube's Terms of Service](https://www.youtube.com/t/terms).
 - The browser sign-in setting above is off unless you turn it on.
+- Once per start it reads one small file from GitHub (raw.githubusercontent.com) naming the newest Vid2Tab, to offer
+  an update. Like any web page visit, GitHub sees your IP address; nothing about your sheets is sent. Turn it off in
+  **Settings**.
 
 ## Report a bad sheet
 

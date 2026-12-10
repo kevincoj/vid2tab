@@ -147,7 +147,22 @@ if ($Rest.Count -eq 0) {
 }
 
 Write-Host 'Starting Vid2Tab. Keep this window open while you use it; close it to stop Vid2Tab.'
+$env:VID2TAB_LAUNCHER = '1'   # tells the app it can ask this window to update it (exit code 75)
 & $Python -m tabvid.web @Rest
+if ($LASTEXITCODE -eq 75) {
+    # "Update" in the app: the app has exited, so no file is in use. Update here, then start the new launcher
+    # (the page is already open in the browser and reconnects by itself). The updater writes the result.
+    Write-Host ''
+    Write-Host 'Updating Vid2Tab (your sheets are not touched) ...'
+    $from = @()
+    if ($env:VID2TAB_UPDATE_ZIP) { $from = @('--zip', $env:VID2TAB_UPDATE_ZIP) }   # tests: a local zip
+    & $Python -m tabvid.update @from
+    Write-Host ''
+    Write-Host 'Starting Vid2Tab again ...'
+    $again = @('start') + @($Rest | Where-Object { $_ -ne '--no-open' }) + @('--no-open')
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'vid2tab.ps1') @again
+    exit $LASTEXITCODE
+}
 if ($LASTEXITCODE -ne 0) {
     Fail ('Vid2Tab stopped (see above). If an update just closed it, start Vid2Tab again. ' +
           'If it still does not start after an update, run Update Vid2Tab again.')

@@ -38,7 +38,7 @@ def main(argv=None):
     finally:
         app.shutdown() if hasattr(app, 'shutdown') else None
         server.server_close()
-    return 0
+    return 75 if getattr(app, 'updating', False) else 0
 
 
 if __name__ == '__main__':

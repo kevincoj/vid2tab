@@ -23,7 +23,8 @@ import zipfile
 
 DEFAULT_URL = 'https://github.com/kevincoj/vid2tab/archive/refs/heads/main.zip'
 MANIFEST = '.vid2tab-manifest.json'
-NEVER_MANAGED = {'sheets', '.uv', '.venv', '.update', '.git', MANIFEST}
+RESULT = '.vid2tab-update.json'
+NEVER_MANAGED = {'sheets', '.uv', '.venv', '.update', '.git', MANIFEST, RESULT}
 ROLLBACK_MESSAGE = 'The update did not finish; Vid2Tab is still the old version.'
 
 
@@ -77,6 +78,25 @@ def _json(path, value):
     _atomic(path, (json.dumps(value, ensure_ascii=False) + '\n').encode('utf-8'))
 
 
+def write_result(root, **fields):
+    """Save the in-app update's result in one replace."""
+    _json(Path(root) / RESULT, fields)
+
+
+def read_result(root):
+    try:
+        result = json.loads((Path(root) / RESULT).read_text(encoding='utf-8'))
+        return result if isinstance(result, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _finish_result(root, state, **fields):
+    result = read_result(root)
+    if result is not None and result.get('state') == 'running':
+        write_result(root, **{**result, **fields, 'state': state, 'finished': time.time()})
+
+
 def _move(source, destination, *, replace=False):
     """Retry Windows sharing violations, as intake does, without copying files.
 
@@ -125,7 +145,7 @@ def _managed(name):
             and name.casefold() not in NEVER_MANAGED)
 
 
-def recover(root):
+def recover(root, *, report=True):
     """Finish an interrupted rollback, or discard an uncommitted download."""
     root = Path(root).resolve()
     workspace = root / '.update'
@@ -159,6 +179,9 @@ def recover(root):
     journal_path.unlink()
     _sync_folder(workspace)
     shutil.rmtree(workspace)
+    if report:
+        _finish_result(root, 'rolled_back', error=journal.get('error') or
+                       'An unfinished update was recovered.', log=str(log))
     print(f'{ROLLBACK_MESSAGE} See {log}.')
 
 
@@ -314,6 +337,7 @@ def update(root, source=DEFAULT_URL):
         recover(root)
         if _exists(root / '.git'):
             print('This copy updates with git: use Update Vid2Tab.command.')
+            _finish_result(root, 'failed_unchanged', error='This copy updates with git.')
             return 1
         workspace.mkdir()
         archive_path = workspace / 'main.zip'
@@ -332,6 +356,7 @@ def update(root, source=DEFAULT_URL):
         if (root / 'VERSION').exists() and (root / 'VERSION').read_text(encoding='utf-8').strip() == version:
             shutil.rmtree(workspace)
             print('Already up to date')
+            _finish_result(root, 'up_to_date')
             return 0
         manifest_path = root / MANIFEST
         old_manifest = (json.loads(manifest_path.read_text(encoding='utf-8'))
@@ -370,9 +395,15 @@ def update(root, source=DEFAULT_URL):
         print(f'Vid2Tab updated to {version}.')
         if stopped:
             print('Vid2Tab was closed for the update: start it again (double-click Vid2Tab).')
+        _finish_result(root, 'updated', to=version)
         return 0
     except Exception as error:
         if committed:
+            result = read_result(root)
+            if result is not None and result.get('state') == 'running':
+                log = root / '.update-failed.log'
+                _atomic(log, (str(error) + '\n').encode('utf-8'))
+                _finish_result(root, 'run_update_again', error=str(error), log=str(log))
             print('Vid2Tab updated. Temporary update files will be cleaned on the next start.')
             return 0
         if journal_path.exists():
@@ -380,17 +411,25 @@ def update(root, source=DEFAULT_URL):
                 journal = json.loads(journal_path.read_text(encoding='utf-8'))
                 journal['error'] = str(error)
                 _json(journal_path, journal)
-                recover(root)
+                recover(root, report=False)
                 # Packages installed by the failed update are not rolled back (a known limit).
                 if not _starts(root, env):
+                    _finish_result(root, 'run_update_again', error=str(error),
+                                   log=str(root / '.update-failed.log'))
                     print('Vid2Tab may not start now: run Update Vid2Tab again '
                           '(it reinstalls what Vid2Tab needs).')
+                else:
+                    _finish_result(root, 'rolled_back', error=str(error),
+                                   log=str(root / '.update-failed.log'))
             except Exception as recovery_error:
+                _finish_result(root, 'run_update_again', error=str(recovery_error),
+                               log=str(root / '.update-failed.log'))
                 print(f'The update could not be recovered yet: {recovery_error}. '
                       'Start Vid2Tab again to finish recovery.')
         else:
             if workspace.exists():
                 shutil.rmtree(workspace)
+            _finish_result(root, 'failed_unchanged', error=str(error))
             print(f'Vid2Tab could not be updated: {error}.')
         if stopped:
             print('Vid2Tab was closed for the update: start it again (double-click Vid2Tab).')

@@ -268,13 +268,47 @@ def _browsers():
 class App:
     """State shared by the request handlers: the sheets folder (and, later, the running job)."""
 
-    def __init__(self, sheets, python=sys.executable):
+    def __init__(self, sheets, python=sys.executable, root=ROOT):
+        self.root = Path(root).resolve()
         self.sheets = Path(sheets).resolve()
         self.sheets.mkdir(parents=True, exist_ok=True)
         self.python = python
         self.job = None           # the running (or last) job
         self.lock = threading.RLock()
         self.sounds = {}          # play along: sheet name -> {'state', 'note', 'started'} of fetching its sound
+        self.updating = False
+        self.checker = None
+        from tabvid.update import read_result, write_result
+        result = read_result(self.root)
+        if result and result.get('state') == 'running' and not (self.root / '.update/journal.json').exists():
+            write_result(self.root, **{**result, 'state': 'run_update_again',
+                                      'error': 'The update stopped before it finished.', 'finished': time.time()})
+
+    def update_info(self):
+        from tabvid.update import read_result
+        with self.lock:
+            state = self.checker.state if self.checker else {'local': None, 'remote': None}
+            local, remote = state['local'], state['remote']
+            git = (self.root / '.git').exists()
+            why = ('no-launcher' if os.environ.get('VID2TAB_LAUNCHER') != '1' else
+                   'git-windows' if intake.WINDOWS and git else
+                   'busy' if self.busy() or self.updating else None)
+            result = read_result(self.root)
+            return {'local': local, 'remote': remote,
+                    'available': remote is not None and remote != local and remote != self.settings()['update_skip'],
+                    'can_update': why is None, 'why': why, 'kind': 'git' if git else 'zip',
+                    'result': result if result and result.get('seen') is not True else None}
+
+    def request_update(self):
+        from tabvid.update import write_result
+        with self.lock:
+            info = self.update_info()
+            if not info['can_update'] or not info['available']:
+                return info['why'] or 'not-available'
+            write_result(self.root, **{'state': 'running', 'from': info['local'],
+                                      'to': info['remote'], 'started': time.time()})
+            self.updating = True
+            return None
 
     def shutdown(self):
         if self.job:
@@ -288,21 +322,32 @@ class App:
     # ---- settings (the app's own, not a sheet's): settings.json in the sheets folder ----------------
 
     def settings(self):
-        """{'youtube_cookies': None | a browser}: downloads use that browser's YouTube sign-in (opt-in)."""
+        """Saved browser and update preferences, with defaults for older settings files."""
         BROWSERS = _browsers()
         saved = read_json(self.sheets / 'settings.json')
         browser = saved.get('youtube_cookies')
-        return {'youtube_cookies': browser if browser in BROWSERS else None, 'browsers': list(BROWSERS)}
+        enabled = saved.get('update_check', True)
+        skipped = saved.get('update_skip')
+        return {'youtube_cookies': browser if browser in BROWSERS else None, 'browsers': list(BROWSERS),
+                'update_check': enabled if isinstance(enabled, bool) else True,
+                'update_skip': skipped if isinstance(skipped, str) else None}
 
     def set_settings(self, data):
         """Change the settings from a POST body: (settings, None) or (None, error)."""
         BROWSERS = _browsers()
-        browser = data.get('youtube_cookies') or None
-        if browser is not None and browser not in BROWSERS:
-            return None, 'Choose one of the browsers listed.'
-        saved = read_json(self.sheets / 'settings.json')
-        write_json(self.sheets / 'settings.json', {**saved, 'youtube_cookies': browser})
-        return self.settings(), None
+        with self.lock:
+            saved = read_json(self.sheets / 'settings.json')
+            if 'youtube_cookies' in data:
+                browser = data['youtube_cookies'] or None
+                if browser is not None and browser not in BROWSERS:
+                    return None, 'Choose one of the browsers listed.'
+                saved['youtube_cookies'] = browser
+            if 'update_check' in data:
+                if not isinstance(data['update_check'], bool):
+                    return None, 'Choose whether to check for updates.'
+                saved['update_check'] = data['update_check']
+            write_json(self.sheets / 'settings.json', saved)
+            return self.settings(), None
 
     def cookies(self):
         return self.settings()['youtube_cookies']
@@ -321,7 +366,7 @@ class App:
     def start(self, folder, kind, extra=()):
         """Start a job for `folder`; False if another one is running."""
         with self.lock:
-            if self.busy():
+            if self.busy() or self.updating:
                 return False
             if kind == 'edits':
                 self.job = Job(folder, kind, [self.python, '-u', '-m', 'tabvid.edits', str(folder)])
@@ -376,7 +421,7 @@ class App:
         with self.lock:
             if self.opened_pdf(folder):
                 return None, (HTTPStatus.BAD_REQUEST, 'An opened PDF can only be played or deleted.')
-            if self.busy():
+            if self.busy() or self.updating:
                 return None, (HTTPStatus.CONFLICT, 'Another sheet is being made. Wait for it or cancel it.')
             try:
                 self.edit_targets(folder)
@@ -952,6 +997,13 @@ class Handler(BaseHTTPRequestHandler):
     port = 0
     server_version = 'tabvid'
 
+    def finish(self):
+        try:
+            super().finish()
+        finally:
+            if getattr(self, '_stop_for_update', False):
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+
     def log_message(self, fmt, *args):   # quiet: the terminal shows only errors
         if args and str(args[1])[:1] in '45':
             super().log_message(fmt, *args)
@@ -1058,11 +1110,11 @@ class Handler(BaseHTTPRequestHandler):
         parts = [p for p in url.path.split('/') if p]
         app = self.app
         if parts == ['api', 'hello']:
-            root = str(ROOT.resolve())
+            root = str(app.root)
             if os.name == 'nt':
                 root = root.lower()
             try:
-                words = (ROOT / 'VERSION').read_text(encoding='utf-8').split()
+                words = (app.root / 'VERSION').read_text(encoding='utf-8').split()
                 version = words[0] if words else None
             except OSError:
                 version = None
@@ -1075,6 +1127,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(app.sheets_list())
         if parts == ['api', 'settings']:
             return self._json(app.settings())
+        if parts == ['api', 'update']:
+            return self._json(app.update_info())
         if parts == ['api', 'video-info']:
             info, problem = app.video_info((query.get('url') or [''])[0])
             return self._json(problem[1], problem[0]) if problem else self._json(info)
@@ -1222,7 +1276,30 @@ class Handler(BaseHTTPRequestHandler):
         data = self._body()
         if data is None:
             return self._error(HTTPStatus.BAD_REQUEST, 'expected a JSON object')
+        return self._post(parts, data)
+
+    def _post(self, parts, data):
         app = self.app
+        if parts == ['api', 'update']:
+            why = app.request_update()
+            if why:
+                return self._json({'why': why}, HTTPStatus.CONFLICT)
+            self._stop_for_update = True
+            return self._json({}, HTTPStatus.ACCEPTED)
+        if parts == ['api', 'update', 'skip']:
+            remote = app.update_info()['remote']
+            if remote is None or data.get('version') != remote:
+                return self._error(HTTPStatus.BAD_REQUEST, 'Choose the current published version.')
+            with app.lock:
+                path = app.sheets / 'settings.json'
+                write_json(path, {**read_json(path), 'update_skip': remote})
+            return self._json(app.update_info())
+        if parts == ['api', 'update', 'seen']:
+            from tabvid.update import read_result, write_result
+            result = read_result(app.root)
+            if result is not None:
+                write_result(app.root, **{**result, 'seen': True})
+            return self._json({})
         if parts == ['api', 'settings']:
             settings, problem = app.set_settings(data)
             return self._error(HTTPStatus.BAD_REQUEST, problem) if problem else self._json(settings)
@@ -1230,7 +1307,7 @@ class Handler(BaseHTTPRequestHandler):
             folder, problem = app.new_pdf(data)
             return self._json(problem[1], problem[0]) if problem else self._json({'name': folder.name})
         if parts == ['api', 'sheets']:
-            if app.busy():
+            if app.busy() or app.updating:
                 return self._error(HTTPStatus.CONFLICT, 'Another sheet is being made. Wait for it or cancel it.')
             folder, problem = app.new_sheet(data)
             if problem:
@@ -1278,7 +1355,7 @@ class Handler(BaseHTTPRequestHandler):
             if app.busy() and app.job.name == folder.name:
                 return self._error(HTTPStatus.CONFLICT, 'This sheet is being made. Cancel it first.')
             return self._delete(folder, data)
-        if app.busy():
+        if app.busy() or app.updating:
             return self._error(HTTPStatus.CONFLICT, 'Another sheet is being made. Wait for it or cancel it.')
         return self.ACTIONS[action](self, folder, data)
 
@@ -1653,9 +1730,9 @@ def _layout(value):
     return 'as written' if value == 'as written' else 'as played'
 
 
-def make_server(sheets, port=8765, python=sys.executable):
+def make_server(sheets, port=8765, python=sys.executable, root=ROOT):
     """A server on 127.0.0.1 at `port` or the next free one (up to 20 tries); port 0 picks any."""
-    app = App(sheets, python)
+    app = App(sheets, python, root=root)
     server_class = ThreadingHTTPServer
     if intake.WINDOWS:
         class WindowsHTTPServer(ThreadingHTTPServer):
@@ -1674,5 +1751,14 @@ def make_server(sheets, port=8765, python=sys.executable):
             continue
         handler.port = server.server_address[1]
         server.daemon_threads = True
+        try:
+            from .version import Checker
+        except ModuleNotFoundError as error:
+            # Older partial installs can still answer hello for the updater.
+            if error.name != 'tabvid.web.version':
+                raise
+            return server, app
+        app.checker = Checker()
+        app.checker.start(app.root, enabled=app.settings()['update_check'])
         return server, app
     raise OSError(f'no free port from {port} to {port + 19}')

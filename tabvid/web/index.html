@@ -113,6 +113,20 @@ input[type=text].bad, input[type=url].bad { border-color: var(--bad); }
 .empty { padding: 48px 20px; text-align: center; color: var(--soft); }
 .empty h2 { color: var(--ink); margin: 0 0 6px; font-size: 24px; }
 
+/* ---- update banner (W8): one line under the header; the result of an update, once ---- */
+#update-slot:empty { display: none; }
+.update-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding-top: 10px; padding-bottom: 10px; }
+.update-bar .notice { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; width: 100%; }
+.update-bar .notice .txt { flex: 1; min-width: 240px; line-height: 1.45; }
+.update-bar .notice button { height: 36px; }
+.update-bar details { width: 100%; font-size: 14px; color: var(--soft); }
+.update-bar details pre { white-space: pre-wrap; word-break: break-word; margin: 6px 0 0; font-size: 13px; }
+.updating { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: var(--ground); }
+.updating .panel { max-width: 520px; text-align: center; }
+.updating h2 { margin: 0 0 10px; font-size: 26px; }
+.updating p { margin: 0 0 8px; line-height: 1.5; }
+body.playing #update-slot { display: none; }
+
 /* ---- home ---- */
 .start { padding-top: 18px; padding-bottom: 34px; }
 .start h1 { font-size: clamp(30px, 4vw, 42px); line-height: 1.1; letter-spacing: -.015em; margin: 0 0 16px; }
@@ -184,6 +198,7 @@ header.top .top-link:hover { color: var(--ink); }
 .settings h1 { font-size: 34px; line-height: 1.1; margin: 18px 0 24px; }
 .settings h2 { font-size: 17px; font-weight: 700; margin: 0 0 6px; font-family: inherit; }
 .settings section { border-top: 1px solid var(--line); padding-top: 20px; }
+.settings section + section { margin-top: 28px; }
 .settings p { margin: 0 0 12px; line-height: 1.5; }
 .settings .browser { display: flex; align-items: center; gap: 10px; margin: 4px 0 12px 30px; }
 .settings .browser select { font: inherit; font-weight: 600; font-size: 15px; height: 40px; padding: 0 12px; border-radius: 6px;
@@ -484,6 +499,7 @@ body.playing > .band:first-of-type { display: none; }
   <a href="#/settings" class="top-link">Settings</a>
   <span id="theme-slot"></span>
 </header></div>
+<div id="update-slot"></div>
 <main id="app"></main>
 <div id="toast" class="toast hidden" role="status"></div>
 
@@ -801,8 +817,37 @@ screens.settings = async function settingsScreen() {
           ? 'On Windows, Firefox works best. Chrome, Edge, Brave and other Chromium browsers usually can\u2019t share their YouTube sign-in with other apps (and not at all while they are open); if downloads still fail, choose Firefox and sign in to YouTube there.'
           : 'The first time, macOS may ask for permission: Chrome, Edge, Brave and other Chromium browsers ask to use the keychain (\u201cChrome Safe Storage\u201d); Safari needs Full Disk Access for the app that runs Vid2Tab (Terminal). Firefox usually needs neither.'),
         h('li', {}, 'Used for new sheets, getting a video again, reading a video\u2019s details and the sound for play along.'),
-        h('li', {}, 'Downloads then count as your account\u2019s; turn it off again once the block has cleared if you prefer.')))));
+        h('li', {}, 'Downloads then count as your account\u2019s; turn it off again once the block has cleared if you prefer.'))),
+    updatesSection(now)));
 };
+
+// Settings: the update check (on by default). The version shown is the one installed.
+function updatesSection(now) {
+  const on = h('input', { type: 'radio', name: 'upd', value: 'on', checked: now.update_check });
+  const off = h('input', { type: 'radio', name: 'upd', value: 'off', checked: !now.update_check });
+  const saved = h('div', { class: 'saved', role: 'status' });
+  const version = h('p', { class: 'muted' });
+  const save = async () => {
+    try {
+      const after = await api('/api/settings', { update_check: on.checked });
+      saved.textContent = after.update_check ? 'Saved: Vid2Tab checks for a new version each time it starts.' : 'Saved: no check. Update Vid2Tab yourself now and then.';
+    } catch (err) { saved.textContent = err.message; }
+  };
+  [on, off].forEach(r => r.addEventListener('change', save));
+  api('/api/update').then(info => {
+    version.textContent = info.local ? `This is the version of ${versionDate(info.local)}.` + (info.remote && info.remote !== info.local ? ` A newer one is ready (${versionDate(info.remote)}).` : '') : '';
+  }).catch(() => {});
+  return h('section', {},
+    h('h2', {}, 'Updates'),
+    h('div', { role: 'radiogroup', 'aria-label': 'Updates' },
+      h('label', { class: 'choice' }, on, h('span', {}, h('b', {}, 'Check for a new version when Vid2Tab starts'), h('br'),
+        h('span', {}, 'A note at the top of the page offers it; you choose when to update (the default).'))),
+      h('label', { class: 'choice' }, off, h('span', {}, h('b', {}, 'Don\u2019t check'), h('br'),
+        h('span', {}, `Update by hand now and then: double-click ${UPDATER}.`)))),
+    saved, version,
+    h('p', {}, h('b', {}, 'Privacy. '), 'Once per start, Vid2Tab reads one small file from GitHub (raw.githubusercontent.com) that names the newest version. ',
+      'Like any web page visit, GitHub sees your IP address; nothing about your sheets is sent.'));
+}
 
 screens.new = async function detailsScreen(link) {
   if (link) pending = { url: link };
@@ -2523,6 +2568,91 @@ screens.crop = async function cropScreen(name) {
   }
   stepCrop();
 };
+
+// ---- update banner (W8) -------------------------------------------------------------------------
+// The server checks GitHub's VERSION once per start (Settings can turn it off). "Update" closes the app; the window
+// that started it (Vid2Tab.bat / Vid2Tab.command) updates and starts it again, and this page waits and reconnects.
+const versionDate = v => { const m = /^(\d{4})\.(\d\d)\.(\d\d)-/.exec(v || ''); return m ? new Date(+m[1], m[2] - 1, +m[3]).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : v; };
+const WINDOW = ON_WINDOWS ? 'the black Vid2Tab window' : 'the Terminal window';
+const UPDATER = ON_WINDOWS ? 'Update Vid2Tab.bat' : 'Update Vid2Tab.command';
+const updateSlot = $('#update-slot');
+
+function updateResult(result) {
+  const date = versionDate(result.to);
+  const text = {
+    updated: [false, `Vid2Tab was updated${date ? ' to the version of ' + date : ''}.`],
+    up_to_date: [false, 'Vid2Tab was already up to date.'],
+    failed_unchanged: [true, 'The update could not be downloaded, so nothing changed. Check the internet connection and try again later.'],
+    rolled_back: [true, 'The update did not finish, so Vid2Tab is still the old version. Your sheets are fine.'],
+    run_update_again: [true, `The update did not finish. Vid2Tab may not work properly until it is updated again: close it and double-click ${UPDATER}.`],
+  }[result.state];
+  if (!text) return null;
+  const [bad, line] = text;
+  const detail = [result.error, result.log && 'Details: ' + result.log].filter(Boolean).join('\n');
+  const close = h('button', { type: 'button', class: 'quiet icon', 'aria-label': 'Close', onclick: () => updateSlot.replaceChildren() }, icon('close'));
+  return h('div', { class: 'wrap update-bar' }, h('div', { class: 'notice' + (bad ? ' bad' : ''), role: 'status' },
+    h('span', { class: 'txt' }, line), close,
+    bad && detail ? h('details', {}, h('summary', {}, 'Show details'), h('pre', {}, detail)) : null));
+}
+
+function updateBanner(info) {
+  const date = versionDate(info.remote);
+  const why = {
+    busy: 'Update after the sheet being made is finished.',
+    'no-launcher': `To update, close Vid2Tab and double-click ${UPDATER}.`,
+    'git-windows': 'This copy was installed with git: update it with git pull.',
+  }[info.why];
+  const later = h('button', { type: 'button', class: 'quiet', onclick: async () => {
+    try { await api('/api/update/skip', { version: info.remote }); } catch (e) {}
+    updateSlot.replaceChildren();
+  } }, 'Not now');
+  const go = h('button', { type: 'button', class: 'primary', onclick: () => startUpdate(info) }, 'Update');
+  return h('div', { class: 'wrap update-bar' }, h('div', { class: 'notice', role: 'status' },
+    h('span', { class: 'txt' }, h('b', {}, 'A new version of Vid2Tab is ready'), date ? ` (${date}). ` : '. ',
+      info.can_update ? 'Updating takes a minute or two; your sheets are not touched.' : why || ''),
+    info.can_update ? go : null, later));
+}
+
+async function startUpdate(info) {
+  let hello;
+  try { hello = await api('/api/hello'); } catch (e) { toast('Vid2Tab did not answer.'); return; }
+  try { await api('/api/update', {}); }
+  catch (error) { toast(error.status === 409 ? 'Vid2Tab can’t update right now. Try again in a moment.' : error.message); checkUpdates(); return; }
+  const status = h('p', { class: 'muted' }, 'Closing Vid2Tab…');
+  document.body.append(h('div', { class: 'updating', role: 'alertdialog', 'aria-live': 'polite' }, h('div', { class: 'panel' },
+    h('h2', { class: 'serif' }, 'Updating Vid2Tab…'),
+    h('p', {}, `Keep ${WINDOW} open: the update runs there, then Vid2Tab starts again and this page comes back by itself.`),
+    status)));
+  const started = Date.now();
+  let gone = false;
+  const poll = async () => {
+    let now = null;
+    try { const r = await fetch('/api/hello', { cache: 'no-store' }); if (r.ok) now = await r.json(); } catch (e) {}
+    if (!now || now.pid !== hello.pid) { gone = true; status.textContent = 'Updating… (this can take a minute or two)'; }
+    if (gone && now && now.root_id === hello.root_id && now.pid !== hello.pid) { location.reload(); return; }
+    if (Date.now() - started > 5 * 60 * 1000) {
+      status.textContent = `Vid2Tab has not come back yet. Look at ${WINDOW} for what happened, or double-click Vid2Tab again.`;
+      setTimeout(poll, 5000); return;
+    }
+    setTimeout(poll, 1000);
+  };
+  setTimeout(poll, 1000);
+}
+
+async function checkUpdates(tries = 0) {
+  let info;
+  try { info = await api('/api/update'); } catch (e) { return; }
+  if (info.result) {
+    const shown = updateResult(info.result);
+    if (shown) updateSlot.replaceChildren(shown);
+    api('/api/update/seen', {}).catch(() => {});
+    return;
+  }
+  if (info.available) { updateSlot.replaceChildren(updateBanner(info)); return; }
+  // The check runs in the background after the app starts: look again for a little while.
+  if (info.local && info.remote == null && tries < 6) setTimeout(() => checkUpdates(tries + 1), 5000);
+}
+checkUpdates();
 
 route();
 </script>

@@ -7,3 +7,8 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .DS_Store
+# Updates: the result the app shows once, and the logs
+.vid2tab-update.json
+.vid2tab-update.log
+.update-failed.log
+.update/
