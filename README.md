@@ -1,6 +1,6 @@
 # Vid2Tab
 
-Vid2Tab turns a guitar TAB video (a YouTube link or a video file on your Mac) into a clean PDF sheet you can
+Vid2Tab turns a guitar TAB video (a YouTube link or a video file on your computer) into a clean PDF sheet you can
 print or play from. It reads the TAB the video already shows: no transcribing by ear, no guessing of notes.
 The sheet is the video's own TAB, cleaned up, with each page or scroll shown once and laid out for paper and
 screen.
@@ -9,7 +9,8 @@ Then you can play from it on screen: full screen pages that turn with a key or a
 and **play along**, the video beside the sheet with the line being played tinted, pages turning by
 themselves, click a measure to jump there, and drag across measures to loop them.
 
-Everything runs on your Mac. You use it in your web browser, but nothing is uploaded anywhere.
+Everything runs on your computer (a Mac or a Windows PC). You use it in your web browser, but nothing is uploaded
+anywhere.
 
 **Use it for personal practice.** The TAB belongs to the people who made the video: credit them, and support
 them (subscribe, buy their TAB books or Patreon sheets) if you learn from their work. You are responsible for
@@ -17,12 +18,13 @@ following [YouTube's Terms of Service](https://www.youtube.com/t/terms) when you
 
 ## What you need
 
-- A Mac (Apple silicon or Intel) with macOS 12 or newer.
+- A Mac (Apple silicon or Intel) with macOS 12 or newer, or a PC with Windows 10 (version 1803 or newer) or
+  Windows 11. No admin rights are needed.
 - An internet connection for the install. You do not need to install Python: the installer fetches its own
   copy (Python 3.13, through [uv](https://docs.astral.sh/uv/)) and keeps it inside the Vid2Tab folder.
 - About 700 MB of disk space, plus room for the videos of your sheets.
 
-## Install (once)
+## Install on a Mac (once)
 
 1. Open **Terminal** (press Cmd+Space, type "Terminal", press Return).
 2. Copy this line, paste it into Terminal and press Return:
@@ -39,9 +41,30 @@ Vid2Tab is now in the **Vid2Tab** folder in your home folder (in Finder: Go > Ho
 it installs (its Python included) in that folder. Running `install.sh` again is safe: it only fixes or
 adds what is missing.
 
+## Install on Windows (once)
+
+1. Download Vid2Tab: [github.com/kevincoj/vid2tab/archive/refs/heads/main.zip](https://github.com/kevincoj/vid2tab/archive/refs/heads/main.zip).
+2. Right-click the downloaded **vid2tab-main.zip**, choose **Extract All...**, type `C:\` as the place to extract
+   to, and click **Extract**. Then rename the new folder `C:\vid2tab-main` to `C:\Vid2Tab`.
+
+   Keep Vid2Tab in a simple place like this: a folder whose path has only letters A-Z (no accents, as in
+   "José"), not too long, and not inside OneDrive (Windows often keeps Documents and Desktop in OneDrive).
+   Vid2Tab says so if its folder will not work.
+3. Open the folder and double-click **Vid2Tab.bat**. The first time, Windows may say **"Windows protected your
+   PC"**: click **More info**, then **Run anyway**. A black window opens and sets Vid2Tab up (a few minutes; it
+   needs the internet), then Vid2Tab opens in your browser.
+
+Vid2Tab keeps everything it installs (its Python included) in that folder: nothing is installed elsewhere on your
+PC. To remove Vid2Tab, delete the folder (move your **sheets** folder somewhere else first if you want to keep them).
+
 ## Start
 
-Double-click **Vid2Tab.command** in the Vid2Tab folder. A Terminal window opens and Vid2Tab opens in your
+**On Windows:** double-click **Vid2Tab.bat** in the Vid2Tab folder. Vid2Tab opens in your browser (at
+http://127.0.0.1:8765). **Keep the black window open** while you use Vid2Tab; close it to stop Vid2Tab.
+Double-clicking it again while it runs just opens the browser page. Tip: right-click Vid2Tab.bat, choose
+**Show more options** (Windows 11), then **Send to > Desktop (create shortcut)**.
+
+**On a Mac:** double-click **Vid2Tab.command** in the Vid2Tab folder. A Terminal window opens and Vid2Tab opens in your
 browser (at http://127.0.0.1:8765). **Keep the Terminal window open** while you use Vid2Tab; close it to stop
 Vid2Tab. Double-clicking it again while it runs just opens the browser page.
 
@@ -52,14 +75,20 @@ Control-click) Vid2Tab.command, choose **Open**, then **Open** again; macOS reme
 
 ## Update
 
-Double-click **Update Vid2Tab.command**. It gets the latest Vid2Tab, installs anything new it needs, and
+Double-click **Update Vid2Tab.command** (Mac) or **Update Vid2Tab.bat** (Windows). It gets the latest Vid2Tab, installs anything new it needs, and
 always updates yt-dlp, the part that downloads from YouTube (YouTube changes often, so an update is the first
-thing to try when downloads stop working). Your sheets are not touched. If Vid2Tab was running, close its
-Terminal window and start it again afterwards.
+thing to try when downloads stop working). Your sheets are not touched. On a Mac, if Vid2Tab was running,
+close its Terminal window and start it again afterwards. On Windows, the update closes Vid2Tab itself; start it
+again afterwards.
+
+On Windows, an update that cannot finish (no internet, a file held by antivirus, the PC switched off halfway)
+leaves Vid2Tab as it was: the old version, never a mix. If the PC was switched off during an update, the next start
+of Vid2Tab finishes putting the old version back. If Vid2Tab does not start after a failed update, run Update
+Vid2Tab.bat again.
 
 ## Make a sheet
 
-1. **Paste a YouTube link** on the home screen (or choose a video file on your Mac).
+1. **Paste a YouTube link** on the home screen (or choose a video file on your computer).
 2. **Check the details.** Vid2Tab fills in the title and artist from the video; change them if you like.
    The title is printed on page 1 and names the PDF. If the TAB is only in part of the video (say after a
    spoken intro), give a start and end time, so only that part is downloaded.
@@ -119,7 +148,7 @@ window).
 - **Click a measure** to jump there (one second early, to count in).
 - **Drag across measures** to loop them. "Pause between repeats" adds a short break before each repeat; the
   x on the loop's label removes it.
-- The video can sit beside the sheet, or be hidden (the sound only) for videos from your Mac. Drag the divider
+- The video can sit beside the sheet, or be hidden (the sound only) for videos from your computer. Drag the divider
   to resize it.
 
 The video plays in YouTube's own player when it can. If YouTube does not allow embedding (or you are offline),
@@ -138,19 +167,20 @@ Vid2Tab then says so and points to the fix:
 3. Try again.
 
 This is off unless you turn it on. When it is on, the downloader reads that browser's YouTube cookies on your
-Mac, only while downloading, and sends them only to YouTube. macOS may ask for permission the first time
-(Safari may need Terminal to have "Full Disk Access" in System Settings > Privacy & Security; Chrome asks for
-your Mac password to unlock its keychain).
+computer, only while downloading, and sends them only to YouTube. On a Mac, macOS may ask for permission the first
+time (Safari may need Terminal to have "Full Disk Access" in System Settings > Privacy & Security; Chrome asks for
+your Mac password to unlock its keychain). On Windows, choose **Firefox**: Chrome, Edge and other Chromium
+browsers usually cannot share their YouTube sign-in there.
 
 **"YouTube did not offer the video for download"** (in the details: "Requested format is not available") usually
-passes too: wait a while and try again. If it keeps happening, run **Update Vid2Tab.command**, and try with the
+passes too: wait a while and try again. If it keeps happening, run **Update Vid2Tab**, and try with the
 browser sign-in turned on (or off, if it is on).
 
-Other download errors: run **Update Vid2Tab.command** first.
+Other download errors: run **Update Vid2Tab** first.
 
 ## Privacy
 
-- Vid2Tab runs entirely on your Mac. Your videos and sheets stay in the Vid2Tab folder.
+- Vid2Tab runs entirely on your computer. Your videos and sheets stay in the Vid2Tab folder.
 - Vid2Tab collects no data: no accounts, no analytics, no tracking.
 - It talks to YouTube only to read a video's title, to download a video you asked for, and to show the
   embedded player in play along. The embedded YouTube player is run by Google and covered by
@@ -177,7 +207,8 @@ The pipeline is also a command line tool:
 .venv/bin/python -m tabvid.web [--port 8765] [--sheets sheets] [--no-open]
 ```
 
-Tests: `./install.sh --dev`, then `.venv/bin/python -m pytest tabvid/tests -q`.
+Tests: `./install.sh --dev`, then `.venv/bin/python -m pytest tabvid/tests -q`. On Windows the Python is
+`.venv\Scripts\python.exe`.
 
 ## License
 

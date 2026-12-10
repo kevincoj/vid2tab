@@ -6,6 +6,7 @@ App methods. The subprocess runner accepts only local rebuilds and a stub remake
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -150,9 +151,8 @@ sys.exit(main([str(folder)]))
 def app(tmp_path):
     script = tmp_path / 'local_rebuild.py'
     script.write_text(RUNNER)
-    runner = tmp_path / 'python'
-    runner.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
-    runner.chmod(0o755)
+    from tabvid.tests.stand_in import python_stand_in
+    runner = python_stand_in(tmp_path, script)
     instance = App(tmp_path / 'sheets', python=str(runner))
     yield instance
     instance.shutdown()
@@ -464,6 +464,7 @@ def test_stale_revision_is_a_409_and_never_changes_the_file(app):
         assert app.job is job
 
 
+@pytest.mark.skipif(os.name == 'nt', reason='Windows cannot replace a file while a reader holds it open')
 def test_add_is_atomic_preserves_unknown_keys_and_updates_provenance(app):
     folder = _sheet(app)
     _save_edits(folder, [])

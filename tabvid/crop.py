@@ -241,26 +241,26 @@ def save_crop(run_dir, box, how, info):
     """Write the chosen box into config.json with the guess it came from (`info` from initial_guess).
     A new crop clears the saved polarity, so it is decided again."""
     config_path = run_dir / 'config.json'
-    config = json.loads(config_path.read_text()) if config_path.exists() else {}
+    config = json.loads(config_path.read_text(encoding='utf-8')) if config_path.exists() else {}
     config.pop('inverted', None)   # a new crop: decide polarity again
     config.pop('polarity_samples', None)
     config.update(crop=[int(v) for v in box], crop_how=how, crop_guess=list(info['guess']),
                   crop_shown_frame=info['shown'],
                   crop_guess_frames={str(i): list(b) if b else None for i, b in info['boxes'].items()})
-    config_path.write_text(json.dumps(config, indent=2) + '\n')
+    config_path.write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8', newline='\n')
 
 
 def save_masks(run_dir, masks):
     """Write the mask boxes (frame coordinates) into config.json."""
     config_path = run_dir / 'config.json'
-    config = json.loads(config_path.read_text()) if config_path.exists() else {}
+    config = json.loads(config_path.read_text(encoding='utf-8')) if config_path.exists() else {}
     config['masks'] = [[int(v) for v in m] for m in masks]
-    config_path.write_text(json.dumps(config, indent=2) + '\n')
+    config_path.write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8', newline='\n')
 
 
 def choose_crop(frames, run_dir, report, *, recrop=False, accept_guess=False):
     config_path = run_dir / 'config.json'
-    config = json.loads(config_path.read_text()) if config_path.exists() else {}
+    config = json.loads(config_path.read_text(encoding='utf-8')) if config_path.exists() else {}
     if 'crop' in config and not recrop:
         report.stage('crop', box=config['crop'], how=config['crop_how'] + ' (saved)')
         return tuple(config['crop'])
@@ -289,7 +289,7 @@ def decide_polarity(frames, box, run_dir, report):
     """
     from .staff import find_staff
     config_path = run_dir / 'config.json'
-    config = json.loads(config_path.read_text())
+    config = json.loads(config_path.read_text(encoding='utf-8'))
     if 'inverted' not in config:
         left, top, right, bottom = box
         picks = np.linspace(0, len(frames) - 1, min(GUESS_SAMPLES, len(frames))).round().astype(int)
@@ -301,7 +301,7 @@ def decide_polarity(frames, box, run_dir, report):
         flipped = sum(ruled(np.ascontiguousarray(255 - c)) for c in crops) if normal < len(crops) / 2 else 0
         config['inverted'] = flipped > normal
         config['polarity_samples'] = {'normal': normal, 'inverted': flipped, 'of': len(crops)}
-        config_path.write_text(json.dumps(config, indent=2) + '\n')
+        config_path.write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8', newline='\n')
     samples = config.get('polarity_samples', {})
     report.stage('crop', polarity='inverted (light TAB on a dark panel)' if config['inverted'] else 'normal',
                  polarity_samples=samples or 'saved')
@@ -349,7 +349,7 @@ def _ask_masks(rgb, box):
 def choose_masks(frames, box, run_dir, report, *, remask=False, accept_guess=False):
     """Mask boxes (frame coordinates) to paint white in every frame; saved in config.json."""
     config_path = run_dir / 'config.json'
-    config = json.loads(config_path.read_text())
+    config = json.loads(config_path.read_text(encoding='utf-8'))
     if 'masks' in config and not remask:
         masks = config['masks']
     elif accept_guess and not remask:
@@ -364,7 +364,7 @@ def choose_masks(frames, box, run_dir, report, *, remask=False, accept_guess=Fal
 
 def crop_debug(frames, box, run_dir):
     """debug/2-crop.jpg: one frame with the box; debug/2-crop-samples.jpg: the crop at 4 times."""
-    config = json.loads((run_dir / 'config.json').read_text())
+    config = json.loads((run_dir / 'config.json').read_text(encoding='utf-8'))
     guess = config.get('crop_guess')
     shown = config.get('crop_shown_frame', len(frames) // 2)
     image = cv2.imread(str(frames[shown]))

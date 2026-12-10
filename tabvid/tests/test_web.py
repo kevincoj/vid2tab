@@ -29,7 +29,7 @@ def make_sheet(sheets, name='song', title='My Song', artist='Someone', warnings=
                                                     **({'pdf': pdf_name} if pdf else {})}))
     stages = {'measures': {'measures': 12}, 'sheet': {'pdf': pdf_name, 'pages': 2}} if pdf else {}
     (folder / 'report.json').write_text(json.dumps({'stages': stages, 'warnings': list(warnings)}))
-    (folder / 'report.md').write_text('# report\n')
+    (folder / 'report.md').write_text('# report\n', newline='\n')
     (folder / 'web.json').write_text(json.dumps({'source': 'https://www.youtube.com/watch?v=abcdefghijk',
                                                  'video_id': 'abcdefghijk', 'created': 1}))
     return folder
@@ -197,9 +197,8 @@ def stub_server(tmp_path, monkeypatch):
     from pathlib import Path
     script = tmp_path / 'stub.py'
     script.write_text(STUB)
-    runner = tmp_path / 'python'
-    runner.write_text(f'#!/bin/sh\nexec {sys.executable} {script} "$@"\n')
-    runner.chmod(0o755)
+    from tabvid.tests.stand_in import python_stand_in
+    runner = python_stand_in(tmp_path, script)
     monkeypatch.setenv('STUB_TESTS', str(Path(__file__).parent))
     srv, app = make_server(tmp_path / 'sheets', port=0, python=str(runner))
     thread = threading.Thread(target=srv.serve_forever, daemon=True)

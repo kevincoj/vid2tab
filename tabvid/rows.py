@@ -590,7 +590,7 @@ def build_rows(frames, box, fps, run_dir, report, masks=(), inverted=False, know
     if not rows:
         report.warn('rows', f'No TAB staff found in any of the {len(frames)} frames; check the crop. '
                     'The PDF will be empty.')
-        (run_dir / 'rows.json').write_text('[]\n')
+        (run_dir / 'rows.json').write_text('[]\n', encoding='utf-8', newline='\n')
         report.stage('rows', rows=0, frames=len(frames), frames_without_staff=_ranges(no_staff, fps, len(frames)),
                      frames_fading=_ranges(fading, fps, len(frames)) or 'none')
         return []
@@ -751,11 +751,11 @@ def build_rows(frames, box, fps, run_dir, report, masks=(), inverted=False, know
     scroll.debug_joins(run_dir / 'debug' / '3-joins.jpg',
                        [(n, cv2.cvtColor(m, cv2.COLOR_RGB2GRAY), st, 0) for n, (m, st) in enumerate(voted, 1)], joins)
     if scrolls:
-        (run_dir / 'views.json').write_text(json.dumps(records, indent=1) + '\n')
+        (run_dir / 'views.json').write_text(json.dumps(records, indent=1) + '\n', encoding='utf-8', newline='\n')
         records = _stitch(run_dir, records, merged, joins, held, report, masks, zone)
     else:
         _warn_near_limit([(f"row {r['row']}", staff) for r, (_, staff) in zip(records, merged)], report)
-    (run_dir / 'rows.json').write_text(json.dumps(records, indent=1) + '\n')
+    (run_dir / 'rows.json').write_text(json.dumps(records, indent=1) + '\n', encoding='utf-8', newline='\n')
     return records
 
 

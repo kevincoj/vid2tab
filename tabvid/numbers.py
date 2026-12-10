@@ -612,7 +612,7 @@ def harvest(font, run_dirs, out=DIGITS):
     median width."""
     per = {}
     for run_dir, offset, first, last in map(_harvest_source, run_dirs):
-        records = json.loads((run_dir / 'measures.json').read_text())
+        records = json.loads((run_dir / 'measures.json').read_text(encoding='utf-8'))
         numbered = [r for r in records if r.get('number_box') and first <= r['measure'] <= last]
         gray = {r['measure']: cv2.imread(str(run_dir / r['image']), cv2.IMREAD_GRAYSCALE) for r in numbered}
         paper, ink, height = video_ink([gray[r['measure']] for r in numbered], [r['number_box'] for r in numbered])

@@ -11,6 +11,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from .intake import utf8_stdio
 from .report import Report
 
 STAGES = ['intake', 'crop', 'rows', 'measures', 'sheet']
@@ -61,6 +62,9 @@ def run(source, run_dir, fps, until, recrop=False, accept_guess=False, title=Non
         _stage('intake')
         _stage('intake')
         from . import intake
+        problem = intake.folder_problem(run_dir, limit=intake.LIMITS['sheet'])
+        if problem:
+            report.warn('intake', problem)
         section = intake.video_range(run_dir, start, end, source)
         fresh = not any(p for p in run_dir.glob('video.*') if p.suffix not in ('.part', '.ytdl'))
         video = intake.get_video(source, run_dir, report, section, cookies=cookies)
@@ -118,6 +122,7 @@ BROWSERS = ('chrome', 'safari', 'firefox', 'edge', 'brave', 'chromium', 'opera',
 
 
 def main(argv=None):
+    utf8_stdio()
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == 'build':
         from .vendor.build_cli import main as build
@@ -156,8 +161,18 @@ def main(argv=None):
                 parse_time(value)
             except ValueError as error:
                 parser.error(str(error))
-    run(args.source, args.out, args.fps, args.until, args.recrop, args.accept_guess, args.title, args.remask,
-        args.artist, args.start, args.end, args.layout, args.cookies)
+    try:
+        run(args.source, args.out, args.fps, args.until, args.recrop, args.accept_guess, args.title, args.remask,
+            args.artist, args.start, args.end, args.layout, args.cookies)
+    except Exception:
+        # Windows: OpenCV cannot open a folder with letters outside A-Z, so the run fails in stage 1 or 2; say why
+        # in one sentence (also in report.md, as an intake warning) instead of a traceback. Elsewhere: unchanged.
+        from .intake import unusable_folder
+        problem = unusable_folder(args.out)
+        if problem is None:
+            raise
+        print(f'Error: {problem}', file=sys.stderr, flush=True)
+        return 1
     return 0
 
 

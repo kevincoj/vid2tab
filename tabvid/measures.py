@@ -560,7 +560,7 @@ def strip_headers(rows, run_dir):
                 'image': 'measures/header.png', 'width': width,
                 'staff_lines': [round(y - a, 1) for y in row['staff_lines']],
                 'notation_lines': [round(y - a, 1) for y in row['notation_lines']],
-                'spacing': row['spacing']}, indent=1) + '\n')
+                'spacing': row['spacing']}, indent=1) + '\n', encoding='utf-8', newline='\n')
         region = image[a:b, x0:x0 + width]
         region[grow] = paper
         row['gray'] = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
@@ -947,7 +947,7 @@ def clear_page_markers(rows):
 
 
 def build_measures(run_dir, report, layout='as played'):
-    rows = json.loads((run_dir / 'rows.json').read_text())
+    rows = json.loads((run_dir / 'rows.json').read_text(encoding='utf-8'))
     out_dir, debug_dir = run_dir / 'measures', run_dir / 'debug' / '4-cuts'
     for directory in (out_dir, debug_dir):
         directory.mkdir(parents=True, exist_ok=True)
@@ -1110,7 +1110,7 @@ def build_measures(run_dir, report, layout='as played'):
 
     if not records:
         report.warn('measures', 'No measures: no rows came out of stage 3. The PDF will be empty.')
-        (run_dir / 'measures.json').write_text('[]\n')
+        (run_dir / 'measures.json').write_text('[]\n', encoding='utf-8', newline='\n')
         report.stage('measures', measures=0, rows=len(rows))
         return records
     # A missed barline merges two measures into one about twice as wide. Compare against the
@@ -1148,7 +1148,7 @@ def build_measures(run_dir, report, layout='as played'):
     last = records[-1]
     piece_end = ('final barline' if last['ending_final'] else 'double barline' if last['ending_strokes'] > 1
                  else 'single barline' if last['ending_strokes'] else 'no barline')
-    (run_dir / 'measures.json').write_text(json.dumps(records, indent=1) + '\n')
+    (run_dir / 'measures.json').write_text(json.dumps(records, indent=1) + '\n', encoding='utf-8', newline='\n')
     ties = [r['measure'] for r in records if any(n.startswith('tie') for n in r['notes'])]
     if ties:
         report.warn('measures', f'{len(ties)} ties/slurs cross a barline and are split between measures '

@@ -52,7 +52,7 @@ VERSION = 2          # bump to rebuild cached timing.json files
 
 def _json(path, default=None):
     path = Path(path)
-    return json.loads(path.read_text()) if path.exists() else default
+    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else default
 
 
 # ---------------------------------------------------------------- inputs
@@ -560,7 +560,7 @@ def load(run_dir):
     if saved and saved.get('stamp') == key:
         return saved
     timing = {**build(run_dir), 'stamp': key}
-    path.write_text(json.dumps(timing) + '\n')
+    path.write_text(json.dumps(timing) + '\n', encoding='utf-8', newline='\n')
     return timing
 
 

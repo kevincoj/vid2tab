@@ -14,15 +14,102 @@ from, never changed). play.mp4 is made beside it: video.*'s stream copied plus t
 """
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+import time
+from pathlib import Path, PureWindowsPath
 from urllib.parse import parse_qs, urlsplit
 
 import cv2
 import numpy as np
+
+
+WINDOWS = os.name == 'nt'
+
+
+SAVE_BUSY = ("Your changes couldn't be saved because another program is using this sheet's files "
+             '(often antivirus or a sync app like OneDrive). Wait a moment and try again.')
+TRASH_BUSY = ("This sheet couldn't be moved to the trash because another program is using its files "
+              '(often antivirus or a sync app like OneDrive). Wait a moment and try again.')
+
+
+class FileBusy(OSError):
+    """Another program kept a file open through the retry period."""
+
+
+def _file_retry(work, busy):
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            return work()
+        except PermissionError as error:
+            if not WINDOWS:
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise FileBusy(busy) from error
+            time.sleep(min(.1, remaining))
+
+
+def replace_file(src, dst):
+    """Replace a file, briefly waiting for Windows readers to close it."""
+    return _file_retry(lambda: Path(src).replace(dst), SAVE_BUSY)
+
+
+def remove_file(path):
+    """Remove a file if present, briefly waiting for Windows readers to close it."""
+    return _file_retry(lambda: Path(path).unlink(missing_ok=True), SAVE_BUSY)
+
+
+def move_folder(src, dst, *, busy=TRASH_BUSY):
+    """Move a folder to the trash, briefly waiting for Windows readers to close it."""
+    # The trash is on the same volume. Rename on Windows so a lock cannot trigger
+    # shutil.move's fallback that copies files and then partly removes the source.
+    return _file_retry(lambda: Path(src).rename(dst) if WINDOWS else shutil.move(str(src), str(dst)), busy)
+
+
+def reserved_name(stem):
+    """Whether the first part of a file name is a Windows device name."""
+    first = stem.split('.', 1)[0].rstrip(' .')
+    return re.fullmatch(r'CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]', first, re.I) is not None
+
+
+# Windows paths stop at 260 characters; the deepest file Vid2Tab writes is about 110 past the sheets folder (50 past a
+# sheet's own folder): so at most 100 for the install folder, 150 for the sheets folder, 210 for one sheet's folder.
+LIMITS = {'install': 100, 'sheets': 150, 'sheet': 210}
+
+
+def unusable_folder(path, windows=None):
+    """On Windows, the sentence for a folder OpenCV cannot open (letters outside A-Z in its path), else None."""
+    if not (WINDOWS if windows is None else windows):
+        return None
+    path = path if isinstance(path, PureWindowsPath) else Path(path).resolve()
+    for part in path.parts:
+        if not part.isascii():
+            return ("Vid2Tab can't work in a folder whose path has letters outside A-Z "
+                    f"(here: «{part}»). Move the Vid2Tab folder to C:\\Vid2Tab and start it from there.")
+    return None
+
+
+def folder_problem(path, windows=None, limit=LIMITS['install']):
+    """Explain a Windows folder problem, without refusing to use the folder. `limit`: the longest path that leaves
+    room for the files Vid2Tab writes below it (LIMITS)."""
+    if not (WINDOWS if windows is None else windows):
+        return None
+    path = path if isinstance(path, PureWindowsPath) else Path(path).resolve()
+    unusable = unusable_folder(path, windows=True)
+    if unusable:
+        return unusable
+    if len(str(path)) > limit:
+        return (f"This folder's path is too long for Windows ({len(str(path))} characters; at most {limit}). "
+                'Move the Vid2Tab folder to C:\\Vid2Tab.')
+    if any(part == 'OneDrive' or part.startswith('OneDrive - ') for part in path.parts):
+        return ('This folder is inside OneDrive, which locks files while Vid2Tab writes them. '
+                'Move the Vid2Tab folder to C:\\Vid2Tab.')
+    return None
 
 
 def youtube_url(value):
@@ -73,7 +160,7 @@ def video_range(run_dir, start, end, source=None):
     neither, the range saved in config.json is reused. A changed range removes the run's video and
     frames, so they are made again for it (the crop and masks are kept)."""
     config_path = run_dir / 'config.json'
-    config = json.loads(config_path.read_text()) if config_path.exists() else {}
+    config = json.loads(config_path.read_text(encoding='utf-8')) if config_path.exists() else {}
     saved = config.get('range')
     if start is None and end is None:
         return saved
@@ -94,7 +181,7 @@ def video_range(run_dir, start, end, source=None):
             config['range'] = wanted
         else:
             config.pop('range', None)
-        config_path.write_text(json.dumps(config, indent=1) + '\n')
+        config_path.write_text(json.dumps(config, indent=1) + '\n', encoding='utf-8', newline='\n')
     return wanted
 
 
@@ -118,9 +205,24 @@ def trim(source, target, section):
     _run(command, 'FFmpeg trim', 1800)
 
 
+def python_env():
+    """Keep the parent's environment and use UTF-8 for Python children."""
+    return {**os.environ, 'PYTHONUTF8': '1', 'PYTHONIOENCODING': 'utf-8'}
+
+
+def utf8_stdio():
+    """Use UTF-8 for output streams that have a different encoding."""
+    for stream in (sys.stdout, sys.stderr):
+        encoding = getattr(stream, 'encoding', None)
+        if encoding and encoding.lower().replace('-', '').replace('_', '') != 'utf8':
+            stream.reconfigure(encoding='utf-8', errors='replace')
+
+
 def _run(command, label, timeout):
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout,
+                                encoding='utf-8', errors='replace',
+                                env=python_env() if command[0] == sys.executable else None)
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(f'{label} timed out after {timeout}s') from exc
     if result.returncode:
@@ -129,7 +231,8 @@ def _run(command, label, timeout):
 
 
 def ffmpeg_path():
-    found = shutil.which('ffmpeg')
+    # Windows: always the bundled FFmpeg (imageio-ffmpeg), never an old one a friend has on PATH. Mac unchanged.
+    found = None if WINDOWS else shutil.which('ffmpeg')
     if found:
         return found
     if importlib.util.find_spec('imageio_ffmpeg'):
@@ -287,7 +390,8 @@ def _retry(work, note=print, what='the download'):
 
 def has_sound(path):
     """True if the file has an audio stream."""
-    result = subprocess.run([ffmpeg_path(), '-nostdin', '-hide_banner', '-i', str(path)], capture_output=True, text=True)
+    result = subprocess.run([ffmpeg_path(), '-nostdin', '-hide_banner', '-i', str(path)],
+                            capture_output=True, text=True, encoding='utf-8', errors='replace')
     return any('Stream #' in line and 'Audio:' in line for line in result.stderr.splitlines())
 
 
@@ -326,7 +430,7 @@ def make_play_copy(source, run_dir, section=None, note=print, cookies=None):
               '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k',
               '-movflags', '+faststart', str(part)], 'FFmpeg join sound', 1800)
         target = run_dir / PLAY
-        part.replace(target)
+        replace_file(part, target)
         return target
     finally:
         for old in [*run_dir.glob('sound.*'), run_dir / 'play.part.mp4']:
@@ -337,7 +441,7 @@ def extract_frames(video, run_dir, fps, report):
     """Sample frames at `fps` into frames/NNNNNN.png. Frame i is at about i / fps seconds."""
     frames_dir = run_dir / 'frames'
     meta_path = frames_dir / 'frames.json'
-    if meta_path.exists() and json.loads(meta_path.read_text()).get('fps') == fps:
+    if meta_path.exists() and json.loads(meta_path.read_text(encoding='utf-8')).get('fps') == fps:
         frames = sorted(frames_dir.glob('*.png'))
         report.stage('intake', fps=fps, frames=len(frames), frames_cached=True)
         return frames
@@ -348,7 +452,7 @@ def extract_frames(video, run_dir, fps, report):
     _run([ffmpeg_path(), '-nostdin', '-v', 'error', '-i', str(video), '-map', '0:v:0', '-an',
           '-vf', f'fps={fps}', '-start_number', '0', str(frames_dir / '%06d.png')], 'FFmpeg frame extraction', 1800)
     frames = sorted(frames_dir.glob('*.png'))
-    meta_path.write_text(json.dumps({'fps': fps, 'count': len(frames)}) + '\n')
+    meta_path.write_text(json.dumps({'fps': fps, 'count': len(frames)}) + '\n', encoding='utf-8', newline='\n')
     capture = cv2.VideoCapture(str(video))
     duration = capture.get(cv2.CAP_PROP_FRAME_COUNT) / max(capture.get(cv2.CAP_PROP_FPS), 1)
     height, width = cv2.imread(str(frames[0])).shape[:2] if frames else (0, 0)

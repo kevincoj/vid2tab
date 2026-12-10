@@ -108,11 +108,11 @@ def choose_layout(run_dir, given=None):
     """The run's layout: `given` (--as-written / --as-played) is saved in config.json ("layout") and used;
     with neither, the saved one, else as played. config.json is written only when the choice changes."""
     config_path = Path(run_dir) / 'config.json'
-    config = json.loads(config_path.read_text()) if config_path.exists() else {}
+    config = json.loads(config_path.read_text(encoding='utf-8')) if config_path.exists() else {}
     saved = config.get('layout', AS_PLAYED)
     if given is None or given == saved:
         return saved
-    config_path.write_text(json.dumps({**config, 'layout': given}, indent=1) + '\n')
+    config_path.write_text(json.dumps({**config, 'layout': given}, indent=1) + '\n', encoding='utf-8', newline='\n')
     return given
 
 
@@ -277,7 +277,7 @@ def apply(rows, records, run_dir, report, layout, numbers_read):
                 saved.append(dict(record, measure=kept_count + len(saved) + 1,
                                   image=image, replay_of=original))
         if saved:
-            replayed_path.write_text(json.dumps(saved, indent=1) + '\n')
+            replayed_path.write_text(json.dumps(saved, indent=1) + '\n', encoding='utf-8', newline='\n')
         drop_measures(records, dropped, run_dir)
         report.warn('measures', f"as written: replayed pages printed once: {facts['replays']} (the same image, "
                     f'measure numbers included); {len(dropped)} measures dropped.')
@@ -290,7 +290,7 @@ def save(run_dir, layout, dropped, found):
     of the sheet as replays (their time spans light the original row's measures); `found` the replays found
     in either layout (as played they stay printed). Written on every run of this stage."""
     data = {'layout': layout, 'dropped': [list(p) for p in dropped], 'found': [list(p) for p in found]}
-    (Path(run_dir) / 'replays.json').write_text(json.dumps(data) + '\n')
+    (Path(run_dir) / 'replays.json').write_text(json.dumps(data) + '\n', encoding='utf-8', newline='\n')
 
 
 def rows_seconds(rows, name):

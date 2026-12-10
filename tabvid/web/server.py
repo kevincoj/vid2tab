@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -19,6 +20,9 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
+
+from tabvid import intake
+from tabvid.intake import python_env
 
 PAGE = Path(__file__).with_name('index.html')
 VIDEO_MIME = {'.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
@@ -39,11 +43,15 @@ MARKERS = [('Downloading ', 'download'), ('Section download', 'download'), ('Ext
            ('Stage 2/5', 'crop'), ('Stage 3/5', 'rows'), ('Stage 4/5', 'measures'), ('Stage 5/5', 'sheet')]
 
 
-def slug(text):
+def slug(text, windows=None):
     """'Just the Way You Are' -> 'just-the-way-you-are' (ASCII letters and digits only, at most 60)."""
     import unicodedata
     plain = unicodedata.normalize('NFKD', text).encode('ascii', 'ignore').decode()
-    return re.sub(r'[^a-z0-9]+', '-', plain.lower()).strip('-')[:60].strip('-')
+    name = re.sub(r'[^a-z0-9]+', '-', plain.lower()).strip('-')[:60].strip('-')
+    from tabvid import intake
+    if (intake.WINDOWS if windows is None else windows) and intake.reserved_name(name):
+        name += '-sheet'
+    return name
 
 
 def _bot_check(text):
@@ -71,16 +79,19 @@ class Job:
         self.cancelled = False
         self.duration = None      # the video's length in seconds, for the frames percentage
         log = folder / 'web.log'
-        with log.open('a') as out:
+        with log.open('a', encoding='utf-8', newline='\n') as out:
             out.write(f'\n=== {time.strftime("%Y-%m-%d %H:%M:%S")} {kind}: {" ".join(command[3:])}\n')
+        process_group = ({'creationflags': getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0x200)}
+                         if intake.WINDOWS else {'start_new_session': True})
         self.proc = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                     stdin=subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True,
-                                     env={**os.environ, 'PYTHONUNBUFFERED': '1'})
+                                     stdin=subprocess.DEVNULL, text=True, bufsize=1, **process_group,
+                                     env={**python_env(), 'PYTHONUNBUFFERED': '1'},
+                                     encoding='utf-8', errors='replace')
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
 
     def _read(self):
-        with (self.folder / 'web.log').open('a') as log:
+        with (self.folder / 'web.log').open('a', encoding='utf-8', newline='\n') as log:
             for line in self.proc.stdout:
                 log.write(line)
                 log.flush()
@@ -96,7 +107,7 @@ class Job:
         self.outcome = 'cancelled' if self.cancelled else 'done' if code == 0 else 'failed'
         if self.cancelled and self.step == 'download':   # a half-made clip would be reused: remove it
             for video in self.folder.glob('video.*'):
-                video.unlink(missing_ok=True)
+                intake.remove_file(video)
 
     @property
     def running(self):
@@ -106,6 +117,15 @@ class Job:
         if not self.running:
             return
         self.cancelled = True
+        if intake.WINDOWS:
+            # taskkill also stops children below a cmd.exe or venv launcher.
+            subprocess.run(['taskkill', '/PID', str(self.proc.pid), '/T', '/F'], capture_output=True)
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                pass
+            self.reader.join(5)
+            return
         try:
             os.killpg(self.proc.pid, signal.SIGTERM)       # the pipeline and its yt-dlp / FFmpeg children
             self.proc.wait(5)
@@ -215,13 +235,13 @@ def guess_artist(title):
 
 def read_json(path, default=None):
     try:
-        return json.loads(path.read_text())
+        return json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return {} if default is None else default
 
 
 def write_json(path, data):
-    path.write_text(json.dumps(data, indent=2) + '\n')
+    path.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8', newline='\n')
 
 
 def warning_key(stage, message):
@@ -234,6 +254,15 @@ def _hideable(warning):
     """Things to check and notes can be hidden; problems (no usable sheet) and warnings about the owner's own
     edits (shown in the Review panel) cannot."""
     return warning['level'] in ('check', 'note') and warning['stage'] != 'edits'
+
+
+def _browsers():
+    """The browsers whose YouTube sign-in downloads may use. Windows: Firefox first (Chromium browsers there usually
+    can't share their sign-in), no Safari. Mac unchanged."""
+    from tabvid import intake
+    if intake.WINDOWS:
+        return ('firefox',) + tuple(b for b in intake.BROWSERS if b not in ('firefox', 'safari'))
+    return intake.BROWSERS
 
 
 class App:
@@ -260,14 +289,14 @@ class App:
 
     def settings(self):
         """{'youtube_cookies': None | a browser}: downloads use that browser's YouTube sign-in (opt-in)."""
-        from tabvid.intake import BROWSERS
+        BROWSERS = _browsers()
         saved = read_json(self.sheets / 'settings.json')
         browser = saved.get('youtube_cookies')
         return {'youtube_cookies': browser if browser in BROWSERS else None, 'browsers': list(BROWSERS)}
 
     def set_settings(self, data):
         """Change the settings from a POST body: (settings, None) or (None, error)."""
-        from tabvid.intake import BROWSERS
+        BROWSERS = _browsers()
         browser = data.get('youtube_cookies') or None
         if browser is not None and browser not in BROWSERS:
             return None, 'Choose one of the browsers listed.'
@@ -372,6 +401,8 @@ class App:
                     edits.add(folder, prepared, revision)
             except KeyError as error:
                 return None, (HTTPStatus.NOT_FOUND, error.args[0])
+            except intake.FileBusy as error:
+                return None, (HTTPStatus.SERVICE_UNAVAILABLE, str(error))
             except ValueError as error:
                 return None, (HTTPStatus.BAD_REQUEST, str(error))
             # read before the rebuild starts: the job clears and rewrites measures-edited.json
@@ -434,7 +465,8 @@ class App:
         from tabvid.intake import cookie_args
         done = subprocess.run([self.python, '-m', 'yt_dlp', '--ignore-config', '--no-playlist', '--skip-download',
                                '--dump-single-json', '--no-warnings', *cookie_args(self.cookies()), url],
-                              cwd=ROOT, capture_output=True, text=True, timeout=45, stdin=subprocess.DEVNULL)
+                              cwd=ROOT, capture_output=True, text=True, timeout=45, stdin=subprocess.DEVNULL,
+                              encoding='utf-8', errors='replace', env=python_env())
         if done.returncode:
             raise RuntimeError(((done.stderr or done.stdout).strip().splitlines() or ['yt-dlp failed'])[-1])
         return json.loads(done.stdout)
@@ -488,11 +520,18 @@ class App:
                                          'file': file_name, 'upload': 'waiting', 'created': time.time()})
         return folder, None
 
-    def receive_pdf(self, folder, stream, length):
+    def receive_pdf(self, folder, stream, length, windows=None):
         """Write an opened PDF into its sheet folder: None when it is in place and opens with at least one
         page; else an error message, and the folder (only just made) is removed again."""
         web = read_json(folder / 'web.json')
         name = re.sub(r'[^\w .()&,+-]', '_', web['file']).strip() or 'sheet.pdf'
+        from tabvid import intake
+        if (intake.WINDOWS if windows is None else windows):
+            stem = Path(name).stem.rstrip('. ') or 'sheet'
+            if intake.reserved_name(stem):
+                first, dot, rest = stem.partition('.')
+                stem = first + '_' + dot + rest
+            name = stem + Path(name).suffix
         target = folder / name
         problem = None
         if not _receive_to(target, stream, length):
@@ -720,7 +759,12 @@ class App:
                 return document, None
             temporary = folder / 'hidden.json.tmp'
             write_json(temporary, {'version': 1, **document})
-            temporary.replace(folder / 'hidden.json')
+            try:
+                intake.replace_file(temporary, folder / 'hidden.json')
+            except intake.FileBusy as error:
+                return None, (HTTPStatus.SERVICE_UNAVAILABLE, str(error))
+            finally:
+                intake.remove_file(temporary)
             return document, None
 
     def page_image(self, folder, number, width):
@@ -1013,6 +1057,18 @@ class Handler(BaseHTTPRequestHandler):
         query = parse_qs(url.query)
         parts = [p for p in url.path.split('/') if p]
         app = self.app
+        if parts == ['api', 'hello']:
+            root = str(ROOT.resolve())
+            if os.name == 'nt':
+                root = root.lower()
+            try:
+                words = (ROOT / 'VERSION').read_text(encoding='utf-8').split()
+                version = words[0] if words else None
+            except OSError:
+                version = None
+            return self._json({'app': 'Vid2Tab',
+                               'root_id': hashlib.sha1(root.encode('utf-8')).hexdigest()[:12],
+                               'pid': os.getpid(), 'version': version})
         if not parts or parts == ['index.html']:
             return self._send(HTTPStatus.OK, PAGE.read_bytes(), 'text/html; charset=utf-8')
         if parts == ['api', 'sheets']:
@@ -1293,7 +1349,10 @@ class Handler(BaseHTTPRequestHandler):
         target = trash / folder.name
         if target.exists():
             target = trash / f'{folder.name}-{time.strftime("%Y%m%d-%H%M%S")}'
-        shutil.move(str(folder), str(target))
+        try:
+            intake.move_folder(folder, target, busy=intake.TRASH_BUSY)
+        except intake.FileBusy as error:
+            return self._error(HTTPStatus.CONFLICT, str(error))
         return self._json({'trashed': target.name})
 
     ACTIONS = {'continue': _continue, 'crop': _crop, 'remake': _remake, 'delete': _delete}
@@ -1313,7 +1372,7 @@ def _receive_to(target, stream, length):
     if left:
         part.unlink(missing_ok=True)
         return False
-    part.replace(target)
+    intake.replace_file(part, target)
     return True
 
 
@@ -1597,10 +1656,20 @@ def _layout(value):
 def make_server(sheets, port=8765, python=sys.executable):
     """A server on 127.0.0.1 at `port` or the next free one (up to 20 tries); port 0 picks any."""
     app = App(sheets, python)
+    server_class = ThreadingHTTPServer
+    if intake.WINDOWS:
+        class WindowsHTTPServer(ThreadingHTTPServer):
+            allow_reuse_address = False
+
+            def server_bind(self):
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                super().server_bind()
+
+        server_class = WindowsHTTPServer
     for candidate in ([0] if port == 0 else range(port, port + 20)):
         handler = type('BoundHandler', (Handler,), {'app': app})
         try:
-            server = ThreadingHTTPServer(('127.0.0.1', candidate), handler)
+            server = server_class(('127.0.0.1', candidate), handler)
         except OSError:
             continue
         handler.port = server.server_address[1]

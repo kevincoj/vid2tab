@@ -12,6 +12,7 @@ import sys
 import cv2
 import numpy as np
 
+from .intake import utf8_stdio
 from .report import Report
 from .staff import blank_staff
 
@@ -209,7 +210,7 @@ def apply(run_dir, records, rows, edits, report, makers=None):
         from .timing import replays_of    # replays.json, else (older sheets) the report's replays fact
         path = run_dir / 'measures-replayed.json'
         if path.exists():
-            replayed = json.loads(path.read_text())
+            replayed = json.loads(path.read_text(encoding='utf-8'))
         dropped_rows = {row for row, _ in replays_of(run_dir)}
     for edit in edits:
         edit_id = edit.get('id', 'unknown') if isinstance(edit, dict) else 'unknown'
@@ -310,7 +311,7 @@ def apply_file(run_dir, report):
         _clear_output(run_dir)
         reading_edits = True
         try:
-            document = json.loads(path.read_text())
+            document = json.loads(path.read_text(encoding='utf-8'))
         except FileNotFoundError:
             return None
         if not isinstance(document, dict) or not isinstance(document.get('edits'), list):
@@ -319,12 +320,12 @@ def apply_file(run_dir, report):
         reading_edits = False
         if not edits:
             return None
-        records = json.loads((run_dir / 'measures.json').read_text())
-        rows = json.loads((run_dir / 'rows.json').read_text())
+        records = json.loads((run_dir / 'measures.json').read_text(encoding='utf-8'))
+        rows = json.loads((run_dir / 'rows.json').read_text(encoding='utf-8'))
         # Publish facts and warnings only after all derived files were written.
         edited_report = Report(run_dir)
         result = apply(run_dir, records, rows, edits, edited_report)
-        (run_dir / 'measures-edited.json').write_text(json.dumps(result, indent=2) + '\n')
+        (run_dir / 'measures-edited.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8', newline='\n')
         report.stages.update(edited_report.stages)
         report.warnings.extend(edited_report.warnings)
         return result
@@ -366,7 +367,7 @@ def _read_records(run_dir):
     path = Path(run_dir) / 'measures-edited.json'
     if not path.exists():
         path = Path(run_dir) / 'measures.json'
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(encoding='utf-8'))
 
 
 def targets(run_dir):
@@ -377,15 +378,15 @@ def targets(run_dir):
     run_dir = Path(run_dir)
     document, revision, broken = _read_saved(run_dir)
     records = _read_records(run_dir)
-    rows = json.loads((run_dir / 'rows.json').read_text())
-    config = json.loads((run_dir / 'config.json').read_text())
+    rows = json.loads((run_dir / 'rows.json').read_text(encoding='utf-8'))
+    config = json.loads((run_dir / 'config.json').read_text(encoding='utf-8'))
     report_path = run_dir / 'report.json'
-    report = json.loads(report_path.read_text()) if report_path.exists() else {}
+    report = json.loads(report_path.read_text(encoding='utf-8')) if report_path.exists() else {}
     facts = report.get('stages', {}).get('edits', {})
     scrolling = any(r.get('scroll') for r in rows)
-    original = json.loads((run_dir / 'measures.json').read_text())
+    original = json.loads((run_dir / 'measures.json').read_text(encoding='utf-8'))
     replay_path = run_dir / 'measures-replayed.json'
-    replayed = json.loads(replay_path.read_text()) if replay_path.exists() else []
+    replayed = json.loads(replay_path.read_text(encoding='utf-8')) if replay_path.exists() else []
     original_names = printed_names(original)
     by_position = {(r['row'], r['in_row']): r['measure'] for r in original}
     repeat_names = {}
@@ -469,7 +470,7 @@ def make_edit(run_dir, action, measures=None, rows=None):
     view = targets(run_dir)
     if view['broken']:
         raise ValueError('Your edits could not be read; start over to make changes.')
-    row_records = json.loads((run_dir / 'rows.json').read_text())
+    row_records = json.loads((run_dir / 'rows.json').read_text(encoding='utf-8'))
     by_row = {r['row']: r for r in row_records}
 
     def selection(values, noun):
@@ -484,7 +485,7 @@ def make_edit(run_dir, action, measures=None, rows=None):
         if 'slot' in row:
             anchor['slot'] = row['slot']
         # the time in the video, as YouTube shows it (rows.json counts from the start of the sheet's range)
-        start = (json.loads((run_dir / 'config.json').read_text()).get('range') or {}).get('start') or 0
+        start = (json.loads((run_dir / 'config.json').read_text(encoding='utf-8')).get('range') or {}).get('start') or 0
         minutes, seconds = divmod(int(row['seconds'][0] + start), 60)
         return {'action': action, 'row': anchor, 'label': f'{label} ({minutes}:{seconds:02d})'}
 
@@ -569,25 +570,26 @@ def _write_saved(run_dir, document):
     import os
     import subprocess
     import tempfile
+    from . import intake
     document['made'] = datetime.now(timezone.utc).isoformat()
     try:
         document['code'] = subprocess.check_output(
             ['git', 'rev-parse', '--short', 'HEAD'], cwd=Path(__file__).resolve().parents[1],
-            text=True, stderr=subprocess.DEVNULL).strip()
+            text=True, stderr=subprocess.DEVNULL, encoding='utf-8', errors='replace').strip()
     except (OSError, subprocess.CalledProcessError):
         document['code'] = 'unknown'
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode='w', dir=run_dir, prefix='.edits-', suffix='.json',
-                                         delete=False) as out:
+                                         delete=False, encoding='utf-8', newline='\n') as out:
             temporary = Path(out.name)
             out.write(json.dumps(document, indent=2) + '\n')
             out.flush()
             os.fsync(out.fileno())
-        temporary.replace(Path(run_dir) / 'edits.json')
+        intake.replace_file(temporary, Path(run_dir) / 'edits.json')
     finally:
         if temporary is not None:
-            temporary.unlink(missing_ok=True)
+            intake.remove_file(temporary)
 
 
 def add(run_dir, new_edits, revision):
@@ -605,8 +607,8 @@ def _dependencies(run_dir, edits):
     """Per applied edit, the edits that made the records it matched: the rebuild's own matching (`apply`),
     run without writing anything."""
     run_dir = Path(run_dir)
-    records = json.loads((run_dir / 'measures.json').read_text())
-    rows = json.loads((run_dir / 'rows.json').read_text())
+    records = json.loads((run_dir / 'measures.json').read_text(encoding='utf-8'))
+    rows = json.loads((run_dir / 'rows.json').read_text(encoding='utf-8'))
     makers = {}
     apply(run_dir, records, rows, edits, Report(run_dir), makers)
     return makers
@@ -632,6 +634,7 @@ def undo(run_dir, edit_id, revision):
 
 
 def main(argv=None):
+    utf8_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('run', type=Path, help='existing run folder')
     parser.add_argument('--title', help='title printed on the PDF (saved for later builds)')
@@ -642,7 +645,7 @@ def main(argv=None):
     report = Report(args.run)
     path = args.run / 'report.json'
     if path.exists():
-        saved = json.loads(path.read_text())
+        saved = json.loads(path.read_text(encoding='utf-8'))
         report.stages = {name: facts for name, facts in saved.get('stages', {}).items()
                          if name not in ('edits', 'sheet')}
         report.warnings = [(w['stage'], w['message']) for w in saved.get('warnings', [])

@@ -81,7 +81,7 @@ def load_input(path, pages=None, order=None):
         files = {p.relative_to(path).as_posix(): p for p in path.rglob('*') if p.is_file()
                  and _eligible(p.relative_to(path).as_posix())}
         manifest = path / 'tabsheet.yaml'
-        metadata = read_manifest(manifest.read_text()) if manifest.exists() else {}
+        metadata = read_manifest(manifest.read_text(encoding='utf-8')) if manifest.exists() else {}  # tabvid edit
         names = apply_order(ordered_names(files, order or "time", {n: p.stat().st_mtime for n, p in files.items()}),
                             metadata, order)
         return InputImages([_rgb(files[n]) for n in names], metadata.get('title'), names, metadata)

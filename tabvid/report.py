@@ -18,7 +18,7 @@ class Report:
     def write(self):
         data = {'stages': self.stages,
                 'warnings': [{'stage': s, 'message': m} for s, m in self.warnings]}
-        (self.run_dir / 'report.json').write_text(json.dumps(data, indent=2) + '\n')
+        (self.run_dir / 'report.json').write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8', newline='\n')
         lines = [f'# tabvid report: {self.run_dir.name}', '']
         for name, facts in self.stages.items():
             lines.append(f'## {name}')
@@ -26,4 +26,4 @@ class Report:
             lines.append('')
         lines.append(f'## Warnings ({len(self.warnings)})')
         lines += [f'- [{s}] {m}' for s, m in self.warnings] or ['- none']
-        (self.run_dir / 'report.md').write_text('\n'.join(lines) + '\n')
+        (self.run_dir / 'report.md').write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')

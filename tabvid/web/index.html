@@ -546,10 +546,13 @@ const day = seconds => new Date(seconds * 1000).toLocaleDateString(undefined, { 
 const enc = encodeURIComponent;
 const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
+// Wording follows the computer: "Mac" stays on the Mac, Windows says "PC" (the browser runs on the same computer).
+const ON_WINDOWS = /Windows/.test(navigator.userAgent);
+const COMPUTER = ON_WINDOWS ? 'PC' : 'Mac';
 // ---- theme: Auto (the Mac's light or dark), Light, Dark (dimmed paper), Night (light notes on dark) ----
 // One setting for the whole app; every switch on screen (header, play mode toolbar) shows and changes it.
 
-const THEMES = [['auto', 'Auto', 'auto', 'As your Mac: light or dark'], ['light', 'Light', 'sun', 'Light'],
+const THEMES = [['auto', 'Auto', 'auto', ON_WINDOWS ? 'As Windows: light or dark' : 'As your Mac: light or dark'], ['light', 'Light', 'sun', 'Light'],
   ['dark', 'Dark', 'moon', 'Dark, with the paper dimmed'], ['night', 'Night', 'night', 'Night: light notes on a dark page']];
 const theme = () => { const t = store.get('theme'); return THEMES.some(([v]) => v === t) ? t : 'auto'; };
 function setTheme(value) {
@@ -659,7 +662,7 @@ screens[''] = async function home() {
   app.append(
     h('div', { class: 'band' }, h('section', { class: 'wrap start' },
       h('h1', { class: 'serif' }, 'What would you like to play?'), form, error, picker,
-      h('div', { class: 'alt' }, 'Video on your Mac? ', h('button', { type: 'button', class: 'link', onclick: () => picker.click() }, 'Choose a file'),
+      h('div', { class: 'alt' }, `Video on your ${COMPUTER}? `, h('button', { type: 'button', class: 'link', onclick: () => picker.click() }, 'Choose a file'),
         ' or drop it anywhere on this page.'),
       h('div', { class: 'alt' }, 'Sheet music already as a PDF? ', h('button', { type: 'button', class: 'link', onclick: pickPdf }, 'Open a PDF'),
         ' to play from it.'))),
@@ -767,7 +770,7 @@ screens.settings = async function settingsScreen() {
   let now = await api('/api/settings');
   const saved = h('div', { class: 'saved', role: 'status' });
   const select = h('select', { 'aria-label': 'Browser' }, ...now.browsers.map(b => h('option', { value: b }, BROWSER_NAMES[b] || b)));
-  select.value = now.youtube_cookies || 'chrome';
+  select.value = now.youtube_cookies || now.browsers[0];
   const off = h('input', { type: 'radio', name: 'yt', value: 'off', checked: !now.youtube_cookies });
   const on = h('input', { type: 'radio', name: 'yt', value: 'on', checked: !!now.youtube_cookies });
   const save = async () => {
@@ -794,7 +797,9 @@ screens.settings = async function settingsScreen() {
       h('p', {}, h('b', {}, 'Privacy. '), 'Your browser\u2019s cookies are read here on this computer, only while a video or its sound downloads, ',
         'and are sent only to YouTube. Vid2Tab does not keep a copy of them or send them anywhere else.'),
       h('ul', {},
-        h('li', {}, 'The first time, macOS may ask for permission: Chrome, Edge, Brave and other Chromium browsers ask to use the keychain (\u201cChrome Safe Storage\u201d); Safari needs Full Disk Access for the app that runs Vid2Tab (Terminal). Firefox usually needs neither.'),
+        h('li', {}, ON_WINDOWS
+          ? 'On Windows, Firefox works best. Chrome, Edge, Brave and other Chromium browsers usually can\u2019t share their YouTube sign-in with other apps (and not at all while they are open); if downloads still fail, choose Firefox and sign in to YouTube there.'
+          : 'The first time, macOS may ask for permission: Chrome, Edge, Brave and other Chromium browsers ask to use the keychain (\u201cChrome Safe Storage\u201d); Safari needs Full Disk Access for the app that runs Vid2Tab (Terminal). Firefox usually needs neither.'),
         h('li', {}, 'Used for new sheets, getting a video again, reading a video\u2019s details and the sound for play along.'),
         h('li', {}, 'Downloads then count as your account\u2019s; turn it off again once the block has cleared if you prefer.')))));
 };
@@ -818,7 +823,7 @@ screens.new = async function detailsScreen(link) {
       h('span', {}, value === 'as played' ? 'Every page the video shows, in order.' : 'A page the video shows again (repeat, D.C., D.S.) is printed once.')));
   const picture = h('figure', {}, file
     ? h('div', { class: 'file' }, h('div', {}, icon('file'), h('div', { style: 'font-weight:600;margin-top:8px;word-break:break-all' }, file.name),
-        h('div', { class: 'muted small' }, `${(file.size / 1e6).toFixed(file.size < 1e7 ? 1 : 0)} MB, on this Mac`)))
+        h('div', { class: 'muted small' }, `${(file.size / 1e6).toFixed(file.size < 1e7 ? 1 : 0)} MB, on this ${COMPUTER}`)))
     : h('div', { class: 'file' }, h('div', { class: 'muted' }, 'Reading the video…')));
   const form = h('form', { novalidate: true },
     h('h1', { class: 'serif' }, 'Check the details'),
@@ -908,7 +913,7 @@ screens.new = async function detailsScreen(link) {
       } else if (data.upload) await upload(data.name);
       else { pending = null; location.hash = '#/make/' + enc(data.name); }
     } catch (err) {
-      notice.replaceChildren(h('div', { class: 'notice bad', style: 'margin-bottom:22px' }, 'The app did not answer. Is it still running in the terminal?'));
+      notice.replaceChildren(h('div', { class: 'notice bad', style: 'margin-bottom:22px' }, ON_WINDOWS ? 'The app did not answer. Is the Vid2Tab window still open?' : 'The app did not answer. Is it still running in the terminal?'));
     } finally { go.disabled = false; go.replaceChildren('Next: choose the music area', icon('next')); }
   };
   const upload = name => new Promise(resolve => {

@@ -128,7 +128,7 @@ def _header(run_dir, spacing):
     path = run_dir / 'header.json'
     if not path.exists():
         return None
-    info = json.loads(path.read_text())
+    info = json.loads(path.read_text(encoding='utf-8'))
     image, _ = _clean_measure(run_dir / info['image'])
     scale = spacing / info['spacing']
     if abs(scale - 1) > .005:
@@ -621,10 +621,15 @@ def _insert_rows(image, cols, fill, add):
 NO_MEASURES = 'No measures were found in this video. See report.md for the warnings.'
 
 
-def pdf_path(run_dir, title):
+def pdf_path(run_dir, title, windows=None):
     """The PDF is named after the title (characters a file name cannot hold become spaces)."""
     name = ' '.join(re.sub(r'[\\/:*?"<>|\x00-\x1f]', ' ', title).split()).strip('. ')[:120]
-    return run_dir / f"{name or run_dir.name}.pdf"
+    from . import intake
+    name = name or run_dir.name
+    if (intake.WINDOWS if windows is None else windows) and intake.reserved_name(name):
+        first, dot, rest = name.partition('.')
+        name = first + '_' + dot + rest
+    return run_dir / f"{name}.pdf"
 
 
 def heading(run_dir, title=None, artist=None):
@@ -632,14 +637,14 @@ def heading(run_dir, title=None, artist=None):
     for re-runs; with no title the run folder's name is printed. The PDF of an earlier run under
     another name (and the old `sheet.pdf`) is removed, so the folder holds one PDF."""
     config_path = run_dir / 'config.json'
-    config = json.loads(config_path.read_text()) if config_path.exists() else {}
+    config = json.loads(config_path.read_text(encoding='utf-8')) if config_path.exists() else {}
     title, artist = title or config.get('title'), artist or config.get('artist')
     pdf = pdf_path(run_dir, title or run_dir.name)
     for old in {config.get('pdf'), 'sheet.pdf'} - {None, pdf.name}:
         (run_dir / old).unlink(missing_ok=True)
     new = {**config, 'pdf': pdf.name, **({'title': title} if title else {}), **({'artist': artist} if artist else {})}
     if new != config:
-        config_path.write_text(json.dumps(new, indent=1) + '\n')
+        config_path.write_text(json.dumps(new, indent=1) + '\n', encoding='utf-8', newline='\n')
     return title or run_dir.name, artist, pdf
 
 
@@ -661,8 +666,8 @@ def _empty_pdf(path, title, page_size, note=NO_MEASURES, artist=None):
 def build_sheet(run_dir, report, title=None, page='letter', artist=None, records=None):
     title, artist, pdf = heading(run_dir, title, artist)
     if records is None:
-        records = json.loads((run_dir / 'measures.json').read_text())
-    rows = json.loads((run_dir / 'rows.json').read_text())
+        records = json.loads((run_dir / 'measures.json').read_text(encoding='utf-8'))
+    rows = json.loads((run_dir / 'rows.json').read_text(encoding='utf-8'))
     if not records:
         _empty_pdf(pdf, title, A4 if page == 'a4' else letter, artist=artist)
         report.warn('sheet', 'No measures to lay out: wrote a one-page PDF with a note instead.')
