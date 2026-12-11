@@ -121,6 +121,23 @@ input[type=text].bad, input[type=url].bad { border-color: var(--bad); }
 .update-bar .notice button { height: 36px; }
 .update-bar details { width: 100%; font-size: 14px; color: var(--soft); }
 .update-bar details pre { white-space: pre-wrap; word-break: break-word; margin: 6px 0 0; font-size: 13px; }
+
+/* ---- Report a problem: one dialog (sheet page, make screen, Settings); saves a .zip the user sends ---- */
+dialog.problem { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; padding: 24px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+dialog.problem::backdrop { background: rgba(29, 28, 23, .45); }
+dialog.problem h2 { margin: 0 0 6px; font-size: 26px; }
+dialog.problem p { margin: 0 0 12px; line-height: 1.5; }
+dialog.problem label { display: block; font-weight: 600; font-size: 15px; margin: 4px 0 6px; }
+dialog.problem textarea { font: inherit; font-size: 16px; width: 100%; min-height: 110px; padding: 10px 14px; resize: vertical;
+  border: 1.5px solid var(--line); border-radius: 6px; background: var(--field); color: var(--ink); }
+dialog.problem textarea:focus { outline: none; border-color: var(--act); box-shadow: 0 0 0 3px var(--act-soft); }
+dialog.problem h3 { font-size: 15px; margin: 16px 0 4px; }
+dialog.problem ul { margin: 0 0 10px; padding-left: 20px; font-size: 15px; }
+dialog.problem li { margin: 2px 0; }
+dialog.problem .never { font-size: 14px; color: var(--soft); }
+dialog.problem .row { margin-top: 18px; }
+dialog.problem .file-name { font-weight: 600; word-break: break-all; }
 .updating { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: var(--ground); }
 .updating .panel { max-width: 520px; text-align: center; }
 .updating h2 { margin: 0 0 10px; font-size: 26px; }
@@ -553,6 +570,83 @@ function toast(text) {
   clearTimeout(toast.timer); toast.timer = setTimeout(() => el.classList.add('hidden'), 4000);
 }
 
+// ---- Report a problem: a dialog that lists what the .zip holds, takes a note, and saves the zip through the
+// browser (Downloads). The server builds it in memory; nothing is sent anywhere. `name`: a sheet, or null (Settings).
+const PROBLEM_PARTS = [      // the zip's files, in plain words (several files can share one line)
+  [/^note\.txt$/, 'Your note'],
+  [/^about\.txt$/, () => `The Vid2Tab version, your ${COMPUTER}’s system version and its processor`],
+  [/^sheet\/source\.txt$/, 'The video link and the start and end times'],
+  [/^sheet\/web\.log$/, 'The sheet’s log (what happened while it was made)'],
+  [/^sheet\/report\.(md|json)$/, 'Its report'],
+  [/^sheet\/(warnings\.txt|hidden\.json)$/, 'Its warnings, and those you marked “Looks fine”'],
+  [/^sheet\/edits\.json$/, 'Your changes to the sheet'],
+  [/^sheet\/config\.json$/, 'The music area and logo boxes'],
+  [/^sheet\/frames\//, n => `${plural(n, 'small picture')} of the music area`],
+  [/^settings\.txt$/, 'Your YouTube sign-in and update settings (the browser’s name only, never its sign-in)'],
+];
+const ISSUES = 'https://github.com/kevincoj/vid2tab/issues';
+const sendTo = () => ['Send it to the person who shared Vid2Tab with you, or attach it to a new issue at ',
+  h('a', { href: ISSUES, target: '_blank', rel: 'noopener' }, 'github.com/kevincoj/vid2tab/issues'), '.'];
+const kb = bytes => bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+
+async function reportProblem(name) {
+  const url = name ? `/api/sheets/${enc(name)}/problem-report` : '/api/problem-report';
+  const dialog = h('dialog', { class: 'problem', 'aria-labelledby': 'problem-title' });
+  const close = () => { if (dialog.open) dialog.close(); dialog.remove(); };
+  window.addEventListener('hashchange', close, { once: true });     // Back, or a link: the dialog goes with the page
+  dialog.addEventListener('close', () => { dialog.remove(); window.removeEventListener('hashchange', close); });
+  document.body.append(dialog);
+  dialog.append(h('h2', { class: 'serif', id: 'problem-title' }, 'Report a problem'), h('p', { class: 'muted' }, 'Getting the list ready…'));
+  dialog.showModal();
+  let list;
+  try { list = await api(url); }
+  catch (err) {
+    dialog.replaceChildren(h('h2', { class: 'serif', id: 'problem-title' }, 'Report a problem'), h('p', {}, err.message),
+      h('div', { class: 'row' }, h('span', { class: 'spacer' }), h('button', { type: 'button', onclick: close }, 'Close')));
+    return;
+  }
+  const lines = [];
+  for (const [pattern, words] of PROBLEM_PARTS) {
+    const count = list.files.filter(f => pattern.test(f.name)).length;
+    if (count) lines.push(typeof words === 'function' ? words(count) : words);
+  }
+  const note = h('textarea', { id: 'problem-note', maxlength: '20000',
+    placeholder: name ? 'For example: measure 12 is missing, or the sheet stops after page 2.' : 'For example: the download stops halfway, or Vid2Tab won’t start.' });
+  const error = h('div', { class: 'error hidden', role: 'alert' });
+  const save = h('button', { type: 'button', class: 'primary' }, icon('download'), 'Save .zip');
+  dialog.replaceChildren(
+    h('h2', { class: 'serif', id: 'problem-title' }, 'Report a problem'),
+    h('p', { class: 'muted' }, 'Vid2Tab saves a small .zip file for you to send. Nothing is sent automatically.'),
+    h('label', { for: 'problem-note' }, 'What went wrong?'), note,
+    h('h3', {}, `The file will contain (about ${kb(list.size)}):`),
+    h('ul', {}, ...lines.map(line => h('li', {}, line))),
+    h('p', { class: 'never' }, (name ? 'Never included: the video, its sound, your other sheets.' : 'Never included: your sheets, videos or sound.')
+      + ' Your name is removed from file locations.'),
+    error,
+    h('div', { class: 'row' }, h('button', { type: 'button', onclick: close }, 'Cancel'), h('span', { class: 'spacer' }), save));
+  note.focus();
+  save.addEventListener('click', async () => {
+    save.disabled = true; error.classList.add('hidden');
+    try {
+      const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note: note.value }) });
+      if (!response.ok) { const data = await response.json().catch(() => ({})); throw new Error(data.error || 'The file could not be made.'); }
+      const disposition = response.headers.get('Content-Disposition') || '';
+      const named = /filename\*=UTF-8''([^;]+)/.exec(disposition);
+      const file = named ? decodeURIComponent(named[1]) : 'vid2tab-problem.zip';
+      const link = h('a', { href: URL.createObjectURL(await response.blob()), download: file });
+      document.body.append(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+      const done = h('button', { type: 'button', class: 'primary', onclick: close }, 'Done');
+      dialog.replaceChildren(
+        h('h2', { class: 'serif', id: 'problem-title' }, 'Saved'),
+        h('p', {}, 'Saved ', h('span', { class: 'file-name' }, file), ' to your Downloads folder. ', ...sendTo()),
+        ...(ON_WINDOWS ? [] : [h('p', { class: 'muted' }, 'If you see a folder instead of a .zip, right-click it, choose Compress, and send that.')]),   // Safari unpacks zips
+        h('div', { class: 'row' }, h('span', { class: 'spacer' }), done));
+      done.focus();
+    } catch (err) { error.textContent = err.message; error.classList.remove('hidden'); save.disabled = false; }
+  });
+}
+
 const store = {
   get(key) { try { return localStorage.getItem('vid2tab.' + key); } catch (e) { return null; } },
   set(key, value) { try { value == null ? localStorage.removeItem('vid2tab.' + key) : localStorage.setItem('vid2tab.' + key, value); } catch (e) {} },
@@ -818,7 +912,12 @@ screens.settings = async function settingsScreen() {
           : 'The first time, macOS may ask for permission: Chrome, Edge, Brave and other Chromium browsers ask to use the keychain (\u201cChrome Safe Storage\u201d); Safari needs Full Disk Access for the app that runs Vid2Tab (Terminal). Firefox usually needs neither.'),
         h('li', {}, 'Used for new sheets, getting a video again, reading a video\u2019s details and the sound for play along.'),
         h('li', {}, 'Downloads then count as your account\u2019s; turn it off again once the block has cleared if you prefer.'))),
-    updatesSection(now)));
+    updatesSection(now),
+    h('section', {},
+      h('h2', {}, 'Report a problem'),
+      h('p', { class: 'muted' }, 'For a problem with one sheet, use “Report a problem” on that sheet’s page. ',
+        'For anything else (installing, updating, downloads), save a report here.'),
+      h('button', { type: 'button', onclick: () => reportProblem(null) }, 'Report a problem'))));
 };
 
 // Settings: the update check (on by default). The version shown is the one installed.
@@ -1361,7 +1460,8 @@ function sheetActions(sheet) {
     h('h2', { class: 'serif', style: 'margin-top:14px' }, 'Not quite right?'),
     h('a', { class: 'link', href: '#/crop/' + enc(sheet.name) }, 'Move the music area or cover a logo'),
     h('button', { type: 'button', class: 'link', onclick: editRange }, 'Use a different part of the video'),
-    h('div', { class: 'hint' }, 'Made from ' + range + '.'));
+    h('div', { class: 'hint' }, 'Made from ' + range + '.'),
+    h('button', { type: 'button', class: 'link', style: 'margin-top:10px', onclick: () => reportProblem(sheet.name) }, 'Report a problem'));
   const switchLayout = async value => {
     try { await api(`/api/sheets/${enc(sheet.name)}/remake`, { layout: value }); location.hash = '#/make/' + enc(sheet.name); }
     catch (err) { error.textContent = err.message; error.classList.remove('hidden'); }
@@ -1408,7 +1508,8 @@ function warningList(sheet, pointTo = () => null, { hidden = [], onHide = null, 
     box.append(h('div', { class: 'warning problem' }, h('strong', {}, 'The sheet could not be made.'),
       ...(problems.length ? problems : [{ text: 'No measures were found. The music area may be wrong.' }]).map(w =>
         h('div', { style: 'margin-top:4px' }, w.text, w.detail && h('details', {}, h('summary', {}, 'details'), w.detail))),
-      h('a', { class: 'button', style: 'margin-top:10px', href: '#/crop/' + enc(sheet.name) }, 'Adjust the music area')));
+      h('div', { class: 'row', style: 'margin-top:10px' }, h('a', { class: 'button', href: '#/crop/' + enc(sheet.name) }, 'Adjust the music area'),
+        h('button', { type: 'button', class: 'link', onclick: () => reportProblem(sheet.name) }, 'Report a problem'))));
   if (checks.length || !problems.length) {
     box.append(h('h2', { class: 'serif' }, checks.length ? plural(checks.length, 'thing') + ' to check' : 'Nothing to check'));
     box.append(h('div', { class: 'muted', style: 'margin-bottom:8px' },
@@ -2349,7 +2450,8 @@ screens.make = async function makeScreen(name) {
           'unfinished': 'The sheet is not finished.' }[p.state] || '';
     message.replaceChildren(h('div', { class: p.outcome === 'failed' ? 'notice bad' : 'muted' }, why));
     if (p.outcome === 'failed') logBox.open = true;
-    buttons.replaceChildren(h('span', { class: 'spacer' }), continueButton(p, () => p.state === 'needs-crop' ? (location.hash = '#/crop/' + enc(name)) : action('continue')));
+    buttons.replaceChildren(h('button', { type: 'button', class: 'quiet', onclick: () => reportProblem(name) }, 'Report a problem'),
+      h('span', { class: 'spacer' }), continueButton(p, () => p.state === 'needs-crop' ? (location.hash = '#/crop/' + enc(name)) : action('continue')));
   };
   const draw = p => {
     steps.replaceChildren(...p.steps.map(s => {

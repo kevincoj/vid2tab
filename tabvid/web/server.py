@@ -1045,6 +1045,12 @@ class Handler(BaseHTTPRequestHandler):
                             f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(download_name)}'))
         self._send(HTTPStatus.OK, path.read_bytes(), kind, headers, cache)
 
+    def _bytes_file(self, body, kind, download_name):
+        ascii_name = download_name.encode('ascii', 'replace').decode().replace('"', "'")
+        headers = [('Content-Disposition',
+                    f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(download_name)}')]
+        self._send(HTTPStatus.OK, body, kind, headers)
+
     def _ranged(self, path, kind):
         """A file sent whole or, for a `Range: bytes=a-b` request, in part (206), streamed in chunks: the
         video player seeks with ranges."""
@@ -1109,6 +1115,14 @@ class Handler(BaseHTTPRequestHandler):
         query = parse_qs(url.query)
         parts = [p for p in url.path.split('/') if p]
         app = self.app
+        if parts == ['api', 'problem-report'] or (len(parts) == 4 and
+                parts[:2] == ['api', 'sheets'] and parts[3] == 'problem-report'):
+            folder = app.folder(parts[2]) if len(parts) == 4 else None
+            if len(parts) == 4 and folder is None:
+                return self._error(HTTPStatus.NOT_FOUND, 'no such sheet')
+            from .problem import build
+            body, listing = build(app, folder, '')
+            return self._json({'files': listing, 'size': len(body)})
         if parts == ['api', 'hello']:
             root = str(app.root)
             if os.name == 'nt':
@@ -1280,6 +1294,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def _post(self, parts, data):
         app = self.app
+        if parts == ['api', 'problem-report'] or (len(parts) == 4 and
+                parts[:2] == ['api', 'sheets'] and parts[3] == 'problem-report'):
+            folder = app.folder(parts[2]) if len(parts) == 4 else None
+            if len(parts) == 4 and folder is None:
+                return self._error(HTTPStatus.NOT_FOUND, 'no such sheet')
+            note = data.get('note', '')
+            if not isinstance(note, str):
+                return self._error(HTTPStatus.BAD_REQUEST, 'The note must be text.')
+            from .problem import build
+            body, _ = build(app, folder, note)
+            name = f'vid2tab-problem-{folder.name if folder is not None else "app"}-{time.strftime("%Y-%m-%d-%H%M")}.zip'
+            return self._bytes_file(body, 'application/zip', name)
         if parts == ['api', 'update']:
             why = app.request_update()
             if why:

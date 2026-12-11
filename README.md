@@ -125,7 +125,7 @@ a look, in plain words, with the measure numbers:
 - **Problem** (red): the sheet could not be made, for example because no TAB staff was found in the music
   area. Choose the music area again, or check the start and end time.
 
-**Full report** shows the technical details (useful when you report a problem).
+**Full report** shows the technical details. To tell me about a wrong sheet, use **Report a problem** (below).
 
 ## Play mode
 
@@ -191,19 +191,27 @@ Other download errors: run **Update Vid2Tab** first.
   [Google's Privacy Policy](https://policies.google.com/privacy) (Vid2Tab uses YouTube's privacy-enhanced
   mode). Using YouTube means following [YouTube's Terms of Service](https://www.youtube.com/t/terms).
 - The browser sign-in setting above is off unless you turn it on.
+- **Report a problem** only saves a file on your computer; you decide whether to send it (see below).
 - Once per start it reads one small file from GitHub (raw.githubusercontent.com) naming the newest Vid2Tab, to offer
   an update. Like any web page visit, GitHub sees your IP address; nothing about your sheets is sent. Turn it off in
   **Settings**.
 
-## Report a bad sheet
+## Report a problem
 
-If a sheet comes out wrong, please open an issue at
-[github.com/kevincoj/vid2tab/issues](https://github.com/kevincoj/vid2tab/issues) (a free GitHub account is needed) with:
+If a sheet comes out wrong, or something else goes wrong, click **Report a problem**: on the sheet's page (under
+"Not quite right?", or in the red box when a sheet could not be made), on the progress screen when a download
+fails, or in **Settings** for anything not tied to one sheet (installing, updating, downloads).
 
-- the **YouTube link** (and the start and end time, if you set one),
-- a **screenshot** of the wrong spot on the sheet, and if you can, of the same spot in the video,
-- what is wrong ("measures 12 and 13 run together", "page 3 is missing"),
-- the notes Vid2Tab showed (or the text from **Full report**).
+Type what went wrong, then **Save .zip**. The file goes to your Downloads folder; nothing is sent automatically.
+Send it to the person who shared Vid2Tab with you, or attach it to a new issue at
+[github.com/kevincoj/vid2tab/issues](https://github.com/kevincoj/vid2tab/issues) (a free GitHub account is needed). A
+screenshot of the wrong spot helps too.
+
+The file holds your note, the Vid2Tab version, your computer's system version and processor, and for a sheet: the
+video link and start/end times, the sheet's log, report and notes (and those you marked "Looks fine"), your changes,
+the music area and logo boxes, and three small pictures of the music area. Never the video, its sound or your other
+sheets; your name is removed from file locations. On a Mac, if you see a folder instead of a .zip (Safari unpacks
+it), right-click it, choose **Compress**, and send that.
 
 ## For programmers
 
