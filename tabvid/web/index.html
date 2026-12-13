@@ -391,6 +391,12 @@ body.playing > .band:first-of-type { display: none; }
   transition: width .2s cubic-bezier(.2,.8,.2,1), height .2s cubic-bezier(.2,.8,.2,1); }
 .play-page img { width: 100%; height: 100%; display: block; object-fit: contain; mix-blend-mode: var(--page-blend); filter: var(--page-filter); }
 .play-page.halfway { position: relative; }
+/* zoomed in: the pages grow past the window and the stage scrolls (margins keep a page centered while it fits);
+   the turn zones leave the scrollbars free */
+.play-stage.zoomed { overflow: auto; justify-content: flex-start; align-items: flex-start; padding: 12px; }
+.play-stage.zoomed > .play-page { margin: auto 0; transition: none; }
+.play-stage.zoomed > .play-page:first-child { margin-left: auto; } .play-stage.zoomed > .play-page:last-child { margin-right: auto; }
+.play.zoomed .edge { bottom: 16px; } .play.zoomed .edge.r { right: 16px; }
 .play-page.halfway img { position: absolute; inset: 0; }
 .half-line { position: absolute; left: 3%; right: 3%; border-top: 2px dashed var(--line-strong); pointer-events: none; }
 .play .edge { position: absolute; top: 0; bottom: 0; width: 20%; height: auto; border: 0; border-radius: 0; background: none; color: var(--soft);
@@ -399,12 +405,31 @@ body.playing > .band:first-of-type { display: none; }
 .play .edge svg.i { width: 34px; height: 34px; stroke-width: 1.4; }
 .play .edge:hover:not(:disabled) { opacity: .7; }
 .play .edge:disabled { cursor: default; }
-/* the toolbar has its own strip above the pages and never covers them; in full screen it is gone until the mouse moves */
+/* the toolbar has its own strip above the pages and never covers them; in full screen it is gone until the mouse moves.
+   One line always: the title and byline give way (ellipsis), everything else keeps its size */
 .play-bar { flex: none; min-height: 60px; display: flex; align-items: center; gap: 6px 8px; padding: 8px 16px;
-  flex-wrap: wrap; border-bottom: 1px solid var(--line); }
-.play:not(.bar-on) .play-bar { display: none; }
-.play-bar .t { font-size: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; margin-left: 6px; }
-.play-bar .who { color: var(--soft); white-space: nowrap; }
+  flex-wrap: nowrap; border-bottom: 1px solid var(--line); }
+.play-bar > * { flex: none; }
+.play:not(.bar-on) .play-bar, .play:not(.bar-on) .play-rail { display: none; }
+.play-bar .t { font-size: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; margin-left: 6px; flex: 0 1 auto; }
+.play-bar .who { color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 2 auto; }
+.play-bar .spacer { flex: 1 1 0; }
+/* the rail: sheet-viewing choices left of the pages, icon over label; like the toolbar, gone in full screen until
+   the mouse moves */
+.play-body { flex: 1; min-height: 0; display: flex; }
+.play-body > .play-main { flex: 1; min-width: 0; }
+.play-rail { flex: none; width: 92px; display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 10px 8px;
+  border-right: 1px solid var(--line); background: var(--band); overflow-y: auto; }
+.play-rail hr { border: 0; border-top: 1px solid var(--line-strong); margin: 8px 6px; }
+.play-rail .rail-group { display: flex; flex-direction: column; gap: 2px; }
+.rail-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 100%; height: auto;
+  min-height: 34px; padding: 8px 4px; border: 0; border-radius: 8px; background: none; color: var(--soft); font-size: 13px;
+  font-weight: 600; line-height: 1.2; text-align: center; white-space: normal; }
+.rail-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--act-soft) 55%, transparent); color: var(--ink); }
+.rail-btn[aria-checked=true], .rail-btn[aria-pressed=true] { background: var(--act-soft); color: var(--act-text); }
+.rail-btn:disabled { opacity: .4; cursor: default; }
+.play-rail .zoom .rail-btn { min-height: 30px; padding: 2px 4px; font-size: 20px; font-weight: 500; }
+.play-rail .zoom .pct { font-size: 14px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
 .play-bar .count { font-weight: 700; font-variant-numeric: tabular-nums; min-width: 64px; text-align: center; }
 .play-bar button.quiet[aria-pressed=true] { background: var(--act-soft); color: var(--act-text); border-color: transparent; }
 .play-bar .vr { width: 1px; height: 26px; background: var(--line-strong); margin: 0 4px; }
@@ -463,6 +488,11 @@ body.playing > .band:first-of-type { display: none; }
 .scrub:focus-visible { outline: 2.5px solid var(--act); outline-offset: 2px; border-radius: 4px; }
 .play-transport .speed { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .play-transport .speed .lbl { color: var(--soft); font-size: 14px; }
+/* volume: ours, so it stays usable when YouTube's own bar is too small to work */
+.play-transport .volume { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
+.play-transport .volume .lbl { color: var(--soft); font-size: 14px; }
+.play-transport .volume button { width: 34px; height: 34px; padding: 0; flex: none; }
+.play-transport .volume input { flex: 1; min-width: 80px; max-width: 260px; height: 34px; margin: 0; accent-color: var(--act); cursor: pointer; }
 .play-transport .seg button { height: 34px; padding: 0 12px; font-variant-numeric: tabular-nums; }
 .play-transport select { font: inherit; font-weight: 600; font-size: 14.5px; height: 40px; padding: 0 12px; border-radius: 6px;
   border: 1.5px solid var(--line); background: var(--field); color: var(--ink); }
@@ -502,7 +532,7 @@ body.playing > .band:first-of-type { display: none; }
 .loop-hint { grid-column: 1 / -1; color: var(--soft); font-size: 13.5px; }
 @media print { .follow-line, .follow-ring, .follow-head, .loop-mark { display: none; } }
 @media (max-width: 900px) { .play-bar .who, .play-bar .vr { display: none; } }
-@media (max-width: 1600px) { .play-bar .theme-seg .lbl, .play-bar .open-pdf .lbl { display: none; } .play-bar .theme-seg button { padding: 0 9px; } }
+@media (max-width: 1280px) { .play-bar .theme-seg .lbl { display: none; } .play-bar .theme-seg button { padding: 0 9px; } }
 
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
 </style>
@@ -551,6 +581,9 @@ const ICONS = {
   check: 'M4 9.5l3.2 3L14 5.5', sun: 'M9 5.5a3.5 3.5 0 110 7 3.5 3.5 0 010-7zM9 1.5v1.5M9 15v1.5M1.5 9H3M15 9h1.5M3.7 3.7l1 1M13.3 13.3l1 1M3.7 14.3l1-1M13.3 4.7l1-1',
   moon: 'M14.5 10.5A6 6 0 017.5 3.5a6 6 0 107 7z', half: 'M4.5 2h9v14h-9zM4.5 9h9M7 5.5h4M7 12.5h4', night: 'M14.5 10.5A6 6 0 017.5 3.5a6 6 0 107 7zM13.2 1.8v3M11.7 3.3h3', auto: 'M9 2.5a6.5 6.5 0 100 13zM9 2.5a6.5 6.5 0 010 13', search: 'M8 3a5 5 0 110 10A5 5 0 018 3zM11.7 11.7L15 15',
   pause: 'M6 4v10M12 4v10', video: 'M2.5 4.5h9.5v9H2.5zM12 8l3.5-2v6L12 10',
+  page1: 'M5 2.5h8v13H5z', page2: 'M9 4.8v10.4M9 4.8C7.4 3.8 4.9 3.5 2.5 4v10.4c2.4-.5 4.9-.2 6.5.8 1.6-1 4.1-1.3 6.5-.8V4c-2.4-.5-4.9-.2-6.5.8z',
+  turn2: 'M3.5 5l4 4-4 4M9.5 5l4 4-4 4',
+  sound: 'M2.5 7v4h3l4 3.5v-11L5.5 7zM12 6.5a3.5 3.5 0 010 5M14 4.5a6.3 6.3 0 010 9', mute: 'M2.5 7v4h3l4 3.5v-11L5.5 7zM12 7l4 4M16 7l-4 4',
 };
 const icon = name => h('span', { 'aria-hidden': 'true', style: 'display:contents',
   html: `<svg class="i" viewBox="0 0 18 18"><path d="${ICONS[name]}"/></svg>` });
@@ -1606,6 +1639,8 @@ function youtubePlayer(box, videoId, range, on) {
     rates: () => ready ? player.getAvailablePlaybackRates() : [1],
     duration: () => ready ? Math.max(0, (end || player.getDuration() || 0) - start) : 0,
     iframe: () => ready && player.getIframe(),
+    volume: () => ready ? player.getVolume() : 100, muted: () => ready && player.isMuted(),
+    setVolume: v => ready && player.setVolume(v), setMuted: m => ready && (m ? player.mute() : player.unMute()),
     destroy: () => { closed = true; try { player?.destroy(); } catch (e) {} },
   };
   const raw = () => ready ? player.getCurrentTime() - start : 0;
@@ -1644,6 +1679,8 @@ function filePlayer(box, url, on) {
     rate: () => video.playbackRate, setRate: r => { video.playbackRate = r; on.change(); },
     rates: () => [0.25, 0.5, 0.6, 0.75, 0.9, 1, 1.25, 1.5, 2],          // any rate works; these are offered
     duration: () => Number.isFinite(video.duration) ? video.duration : 0,
+    volume: () => Math.round(video.volume * 100), muted: () => video.muted,
+    setVolume: v => { video.volume = Math.max(0, Math.min(1, v / 100)); }, setMuted: m => { video.muted = m; },
     destroy: () => { video.pause(); video.removeAttribute('src'); video.load(); },
   };
   video.addEventListener('click', () => face.playing() ? face.pause() : face.play());     // our own element
@@ -1657,7 +1694,10 @@ const playSettings = {
   get spread() { return store.get('play.spread') || 'auto'; },          // 'auto' | '1' | '2'
   get byTwo() { return store.get('play.bytwo') === '1'; },              // two-page view turns two at a time
   get half() { return store.get('play.half') === '1'; },                // half turns (off by default)
+  get zoom() { return Math.min(ZOOM_MAX, Math.max(1, +store.get('play.zoom') || 1)); },   // 1 = the pages fit the window
 };
+// zoom steps for the buttons and Cmd/Ctrl +/-; a pinch can stop anywhere between 1 and ZOOM_MAX
+const ZOOMS = [1, 1.25, 1.5, 1.75, 2, 2.5, 3], ZOOM_MAX = 3;
 
 screens.play = async function playScreen(name) {
   const sheet = await api('/api/sheets/' + enc(name));
@@ -1678,19 +1718,31 @@ screens.play = async function playScreen(name) {
   const counter = h('span', { class: 'count', 'aria-live': 'polite' });
   const corner = h('div', { class: 'play-corner', 'aria-hidden': 'true' });
   const toggle = (label, iconName, key, title) => {
-    const b = h('button', { type: 'button', class: 'quiet', title, 'aria-pressed': String(store.get(key) === '1') }, icon(iconName), label);
+    const b = h('button', { type: 'button', class: 'rail-btn', title, 'aria-pressed': String(store.get(key) === '1') }, icon(iconName), h('span', {}, label));
     b.addEventListener('click', () => { store.set(key, store.get(key) === '1' ? null : '1'); b.setAttribute('aria-pressed', String(store.get(key) === '1')); draw(); });
     return b;
   };
-  const spreadSeg = h('span', { class: 'seg', role: 'radiogroup', 'aria-label': 'Pages shown' });
-  const drawSeg = () => spreadSeg.replaceChildren(...[['1', '1 page'], ['2', '2 pages']].map(([v, label]) =>
-    h('button', { type: 'button', role: 'radio', 'aria-checked': String(twoUp() === (v === '2')),
+  const spreadSeg = h('div', { class: 'rail-group', role: 'radiogroup', 'aria-label': 'Pages shown' });
+  const drawSeg = () => spreadSeg.replaceChildren(...[['1', '1 page', 'page1'], ['2', '2 pages', 'page2']].map(([v, label, iconName]) =>
+    h('button', { type: 'button', class: 'rail-btn', role: 'radio', 'aria-checked': String(twoUp() === (v === '2')),
       title: 'Auto: two pages when the window is wide enough. Click to choose; click again for auto.',
-      onclick: () => { store.set('play.spread', playSettings.spread === v ? null : v); draw(); } }, label)));
-  const byTwo = toggle('Turn two at a time', 'pages', 'play.bytwo', 'In the two-page view, turn two pages at a time instead of one');
+      onclick: () => { store.set('play.spread', playSettings.spread === v ? null : v); draw(); } }, icon(iconName), h('span', {}, label))));
+  // zoom: the pages bigger than the window, scrolled with the trackpad, wheel or scrollbars; turns work as before
+  const mod = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl';
+  const zoomPct = h('button', { type: 'button', class: 'pct', title: `Zoom: click for 100% (the whole page fits). ${mod} + and ${mod} −, or pinch.`,
+    onclick: () => setZoom(1) });
+  const zoomStep = by => {
+    const z = playSettings.zoom;
+    setZoom(by > 0 ? ZOOMS.find(s => s > z + 0.01) || ZOOM_MAX : [...ZOOMS].reverse().find(s => s < z - 0.01) || 1);
+  };
+  const zoomOut = h('button', { type: 'button', class: 'rail-btn', 'aria-label': 'Zoom out', title: `Zoom out (${mod} −)`, onclick: () => zoomStep(-1) }, '−');
+  const zoomIn = h('button', { type: 'button', class: 'rail-btn', 'aria-label': 'Zoom in', title: `Zoom in (${mod} +)`, onclick: () => zoomStep(1) }, '+');
+  zoomPct.classList.add('rail-btn');
+  const zoomSeg = h('div', { class: 'rail-group zoom', role: 'group', 'aria-label': 'Zoom' }, zoomIn, zoomPct, zoomOut);
+  const byTwo = toggle('Turn two at a time', 'turn2', 'play.bytwo', 'In the two-page view, turn two pages at a time instead of one');
   const halfTurns = toggle('Half turns', 'half', 'play.half',
     "First press: the next page's top lines replace the top of this page (already played); second press: the rest");
-  const full = h('button', { type: 'button', class: 'quiet', title: 'Full screen (F)', onclick: () => fullScreen() }, icon('full'), 'Full screen');
+  const full = h('button', { type: 'button', class: 'quiet icon', title: 'Full screen (F)', 'aria-label': 'Full screen', onclick: () => fullScreen() }, icon('full'));
   const canAlong = sheet.source !== 'pdf';
   const alongButton = canAlong && h('button', { type: 'button', class: 'quiet', 'aria-pressed': 'false',
     title: 'Play along: the video beside the sheet (K plays and pauses)', onclick: () => setAlong(!along) }, icon('video'), 'Play along');
@@ -1700,14 +1752,18 @@ screens.play = async function playScreen(name) {
     h('span', { class: 'spacer' }),
     h('button', { type: 'button', class: 'quiet icon', 'aria-label': 'Previous page', onclick: () => turn(-1, true) }, icon('prev')), counter,
     h('button', { type: 'button', class: 'quiet icon', 'aria-label': 'Next page', onclick: () => turn(1, true) }, icon('next')),
-    h('span', { class: 'vr' }), spreadSeg, byTwo, halfTurns, alongButton, h('span', { class: 'vr' }), themeSwitch(), full,
-    h('button', { type: 'button', class: 'quiet open-pdf', title: 'Open a PDF', 'aria-label': 'Open a PDF', onclick: pickPdf }, icon('file'), h('span', { class: 'lbl' }, 'Open a PDF')));
+    h('span', { class: 'vr' }), alongButton, alongButton && h('span', { class: 'vr' }), themeSwitch(), full);
+  // the sheet-viewing choices: an always-visible rail left of the pages (the top bar keeps what is used while playing)
+  const rail = h('nav', { class: 'play-rail', 'aria-label': 'View' },
+    zoomSeg, h('hr'), spreadSeg, byTwo, h('hr'), halfTurns, h('hr'),
+    h('button', { type: 'button', class: 'rail-btn open-pdf', title: 'Open a PDF', onclick: pickPdf }, icon('file'), h('span', {}, 'Open a PDF')));
+  const inChrome = el => !!el && (bar.contains(el) || rail.contains(el));      // the top bar or the rail
   const sheetArea = h('div', { class: 'play-sheet' }, stage, left, right, corner);
   const videoPanel = h('aside', { class: 'play-video hidden', 'aria-label': 'Video' });
   const transport = h('div', { class: 'play-transport', role: 'group', 'aria-label': 'Video controls' });
   const divider = h('div', { class: 'divider hidden', role: 'separator', 'aria-label': 'Resize the video', title: 'Drag to resize the video' });
   const main = h('div', { class: 'play-main' }, sheetArea, divider, videoPanel);
-  const view = h('div', { class: 'play bar-on', tabindex: -1 }, bar, main);
+  const view = h('div', { class: 'play bar-on', tabindex: -1 }, bar, h('div', { class: 'play-body' }, rail, main));
   app.append(view);
   const PAD = 12, GAP = 16;
   const fs = () => !!document.fullscreenElement;
@@ -1717,7 +1773,7 @@ screens.play = async function playScreen(name) {
     if (count < 2) return false;
     if (playSettings.spread !== 'auto') return playSettings.spread === '2';
     const { width, height } = size(0);
-    return sheetArea.clientWidth >= 2 * (sheetArea.clientHeight - 2 * PAD) * width / height + 40;
+    return sheetArea.clientWidth >= 2 * (sheetArea.clientHeight - 2 * PAD) * width / height * playSettings.zoom + 40;   // at the zoom
   }
   // with half turns on, the two-page view turns one page at a time (each press shows a new half of the music)
   const byTwoOn = () => playSettings.byTwo && !playSettings.half;
@@ -1735,15 +1791,17 @@ screens.play = async function playScreen(name) {
   }
   const pageImage = p => {
     const { width, height } = size(p);
-    const px = Math.ceil((innerHeight - 2 * PAD) * width / height * (devicePixelRatio || 1) / 200) * 200;
+    const px = Math.ceil((innerHeight - 2 * PAD) * width / height * playSettings.zoom * (devicePixelRatio || 1) / 200) * 200;
     return `/files/${enc(name)}/page/${p + 1}.png?w=${Math.min(2400, Math.max(400, px))}&v=${sheet.updated}`;
   };
+  let drawn = null;        // the view last drawn (pages and half turn): a new one starts zoomed pages at their top
   function draw() {
     first = Math.max(0, Math.min(first, lastFirst()));
     if (!playSettings.half || twoUp() || !split(first)) halfway = false;
     const shown = twoUp() ? [first, first + 1].filter(p => p < count) : [first];
-    const img = (p, style) => h('img', { src: pageImage(p), alt: `${sheet.title}, page ${p + 1} of ${count}`, decoding: 'async', style,
+    const img = (p, style) => h('img', { src: pageImage(p), 'data-p': p, alt: `${sheet.title}, page ${p + 1} of ${count}`, decoding: 'async', style,
                                           draggable: 'false' });      // a drag on the page chooses a loop
+    const scrollLeft = stage.scrollLeft;
     stage.replaceChildren(...shown.map(p => {
       const { width, height } = size(p);
       let paper;
@@ -1760,6 +1818,9 @@ screens.play = async function playScreen(name) {
       return paper;
     }));
     fit();
+    const key = shown.join() + (halfway ? '½' : '');
+    stage.scrollLeft = scrollLeft;
+    if (key !== drawn) { stage.scrollTop = 0; drawn = key; }
     paintFollow();
     paintLoop();
     const label = halfway ? `${first + 1}½ / ${count}` : shown.length > 1 ? `${shown[0] + 1}–${shown[1] + 1} / ${count}` : `${first + 1} / ${count}`;
@@ -1788,10 +1849,42 @@ screens.play = async function playScreen(name) {
     if (!n) return;
     const W = sheetArea.clientWidth - 2 * PAD - GAP * (n - 1), H = sheetArea.clientHeight - 2 * PAD;
     const widths = pages.map(p => +p.dataset.ratio), sum = widths.reduce((a, b) => a + b, 0);
-    const height = Math.max(50, Math.min(H, W / sum));
+    const zoom = playSettings.zoom, height = Math.max(50, Math.min(H, W / sum)) * zoom;
     pages.forEach((p, i) => { p.style.height = height + 'px'; p.style.width = height * widths[i] + 'px'; });
+    stage.classList.toggle('zoomed', zoom > 1); view.classList.toggle('zoomed', zoom > 1);
+    zoomPct.textContent = Math.round(zoom * 100) + '%';
+    zoomOut.disabled = zoom <= 1; zoomIn.disabled = zoom >= ZOOM_MAX;
     // the small page count in the corner only where it has room beside the pages
-    corner.classList.toggle('off', (W - height * sum) / 2 < 110);
+    corner.classList.toggle('off', zoom > 1 || (W - height * sum) / 2 < 110);
+  }
+  // a new zoom keeps the point under the pointer (or the middle of the view) where it is; sharper page
+  // images are asked for once the zoom stops changing
+  let sharpen = null;
+  function setZoom(z, x, y) {
+    z = Math.min(ZOOM_MAX, Math.max(1, Math.round(z * 100) / 100));
+    const old = playSettings.zoom;
+    if (z === old) return;
+    const r = stage.getBoundingClientRect();
+    const ax = x == null ? r.width / 2 : x - r.left, ay = y == null ? r.height / 2 : y - r.top;
+    const fx = (stage.scrollLeft + ax) / stage.scrollWidth, fy = (stage.scrollTop + ay) / stage.scrollHeight;
+    const wasTwo = twoUp();
+    store.set('play.zoom', z === 1 ? null : String(z));
+    if (twoUp() !== wasTwo) draw(); else fit();
+    stage.scrollLeft = fx * stage.scrollWidth - ax; stage.scrollTop = fy * stage.scrollHeight - ay;
+    clearTimeout(sharpen);
+    sharpen = setTimeout(() => { for (const img of stage.querySelectorAll('.play-page img')) {
+      const src = pageImage(+img.dataset.p);
+      if (img.getAttribute('src') !== src) img.src = src;
+    } }, 300);
+    keepInView();
+  }
+  // following while zoomed in: the line being played is scrolled into view when it is not
+  function keepInView() {
+    const line = playSettings.zoom > 1 && stage.querySelector('.follow-line');
+    if (!line) return;
+    const s = stage.getBoundingClientRect(), l = line.getBoundingClientRect();
+    if (l.top >= s.top && l.bottom <= s.bottom) return;
+    stage.scrollBy({ top: l.top - s.top - 24, behavior: 'smooth' });
   }
   const nudge = by => { stage.classList.remove('nudge-l', 'nudge-r'); void stage.offsetWidth; stage.classList.add(by > 0 ? 'nudge-r' : 'nudge-l'); };
 
@@ -1802,19 +1895,30 @@ screens.play = async function playScreen(name) {
   const setBar = on => { if (view.classList.contains('bar-on') !== on) { view.classList.toggle('bar-on', on); fit(); } };
   const showBar = () => {
     setBar(true); clearTimeout(hideTimer);
-    if (fs()) hideTimer = setTimeout(() => { if (!bar.matches(':hover, :focus-within')) setBar(false); }, 2000);
+    if (fs()) hideTimer = setTimeout(() => { if (![bar, rail].some(el => el.matches(':hover, :focus-within'))) setBar(false); }, 2000);
   };
   const hideBar = () => {
     clearTimeout(hideTimer);
     if (!fs()) return;
-    if (bar.contains(document.activeElement)) document.activeElement.blur();
+    if (inChrome(document.activeElement)) document.activeElement.blur();
     setBar(false);
   };
-  bar.addEventListener('mouseleave', () => fs() && showBar());
-  bar.addEventListener('focusin', () => { setBar(true); clearTimeout(hideTimer); });
+  for (const el of [bar, rail]) {
+    el.addEventListener('mouseleave', () => fs() && showBar());
+    el.addEventListener('focusin', () => { setBar(true); clearTimeout(hideTimer); });
+  }
   let lastMove = 0;
   const moved = e => { if (Math.abs(e.movementX) + Math.abs(e.movementY) > 1 && performance.now() - lastMove > 100) { lastMove = performance.now(); showBar(); } };
   view.addEventListener('mousemove', moved);
+
+  // a pinch (the browser sends it as a wheel with ctrlKey) zooms the pages; a wheel over the turn zones scrolls them
+  view.addEventListener('wheel', e => {
+    if (e.ctrlKey) { e.preventDefault(); setZoom(playSettings.zoom * Math.exp(-e.deltaY / 100), e.clientX, e.clientY); }
+    else if (e.target.closest('.edge')) stage.scrollBy(e.deltaX, e.deltaY);
+  }, { passive: false });
+  let pinchFrom = 1;           // Safari sends a trackpad pinch as gesture events instead
+  view.addEventListener('gesturestart', e => { e.preventDefault(); pinchFrom = playSettings.zoom; });
+  view.addEventListener('gesturechange', e => { e.preventDefault(); setZoom(pinchFrom * e.scale, e.clientX, e.clientY); });
 
   // clicks: the left or right fifth turns, the middle shows or hides the toolbar
   left.addEventListener('click', () => turn(-1));
@@ -1827,9 +1931,14 @@ screens.play = async function playScreen(name) {
     const t = e.target;
     // the speed menu left focused (opened and dismissed): a pedal still turns pages and K still plays
     const pedal = along && t === speedMore && (e.key === ' ' || NEXT.has(e.key) || PREV.has(e.key) || e.key === 'k' || e.key === 'K');
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && ['=', '+', '-', '_', '0'].includes(e.key)) {
+      e.preventDefault();
+      if (e.key === '0') setZoom(1); else zoomStep(e.key === '-' || e.key === '_' ? -1 : 1);
+      return;
+    }
     if (pedal) view.focus();
     else if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key !== 'Tab' && e.key !== 'Shift' && !bar.contains(t)) hideBar();   // in full screen a key press clears the view
+    if (e.key !== 'Tab' && e.key !== 'Shift' && !inChrome(t)) hideBar();   // in full screen a key press clears the view
     if (along && t === scrub && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && player) {   // the scrub bar: 5 s
       e.preventDefault(); player.seek(player.time() + (e.key === 'ArrowRight' ? 5 : -5)); released(); return;
     }
@@ -1837,7 +1946,7 @@ screens.play = async function playScreen(name) {
     if (e.key === ' ' && e.shiftKey) by = -1;
     else if (NEXT.has(e.key)) by = 1;
     else if (PREV.has(e.key)) by = -1;
-    if (by) { e.preventDefault(); if (!e.repeat) turn(by, bar.contains(t)); return; }         // a held pedal turns once
+    if (by) { e.preventDefault(); if (!e.repeat) turn(by, inChrome(t)); return; }         // a held pedal turns once
     if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); holdFollow(); first = e.key === 'Home' ? 0 : lastFirst(); halfway = false; draw(); }
     else if (e.key === 'f' || e.key === 'F') fullScreen();
     else if ((e.key === 'k' || e.key === 'K') && along) { e.preventDefault(); if (!e.repeat) togglePlay(); }
@@ -1849,7 +1958,7 @@ screens.play = async function playScreen(name) {
   const refit = new ResizeObserver(() => fit());      // the toolbar's height can change (wrapping, fonts arriving)
   refit.observe(sheetArea);
   const fsChange = () => {
-    full.replaceChildren(icon('full'), fs() ? 'Leave full screen' : 'Full screen');
+    full.setAttribute('aria-label', fs() ? 'Leave full screen' : 'Full screen'); full.title = (fs() ? 'Leave full screen' : 'Full screen') + ' (F)';
     if (fs()) { if (full.contains(document.activeElement) || document.activeElement === full) full.blur(); hideBar(); } else showBar();
   };
   document.addEventListener('fullscreenchange', fsChange);
@@ -1880,7 +1989,51 @@ screens.play = async function playScreen(name) {
   const speedSeg = h('span', { class: 'seg', role: 'radiogroup', 'aria-label': 'Speed' });
   const speedMore = h('select', { 'aria-label': 'Other speeds', title: 'Other speeds' });
   const loopRow = h('div', { class: 'loop-hint' });
-  transport.append(playButton, timeText, followButton, scrub, h('span', { class: 'speed' }, h('span', { class: 'lbl' }, 'Speed'), speedSeg, speedMore), loopRow);
+  const volumeButton = h('button', { type: 'button', class: 'quiet' });
+  const volumeSlider = h('input', { type: 'range', min: 0, max: 100, step: 1, 'aria-label': 'Volume', title: 'Volume' });
+  transport.append(playButton, timeText, followButton, scrub, h('span', { class: 'speed' }, h('span', { class: 'lbl' }, 'Speed'), speedSeg, speedMore),
+    h('span', { class: 'volume' }, h('span', { class: 'lbl' }, 'Volume'), volumeButton, volumeSlider), loopRow);
+  // ---- volume: our own control (YouTube's slider stops working in a small player), for YouTube and the kept copy.
+  // Saved in this browser (play.volume 0-100, play.muted), so every sheet and both players start the same; set on
+  // each player when it is ready (with nothing saved yet, YouTube's own remembered volume is taken). YouTube's own
+  // controls can change it too: read back every 250 ms, except while our slider is held and for 1 s after we set it
+  // (YouTube reports the new value a moment later).
+  let vol = { v: store.get('play.volume') != null ? Math.max(0, Math.min(100, Math.round(+store.get('play.volume')) || 0)) : 100,
+               m: store.get('play.muted') === '1' }, volFace = null, volHold = 0, volDragging = false, volCheck = 0;
+  const saveVolume = () => { store.set('play.volume', String(vol.v)); store.set('play.muted', vol.m ? '1' : null); };
+  function readyVolume(face) {
+    const saved = store.get('play.volume');
+    if (saved != null) {
+      vol = { v: Math.max(0, Math.min(100, Math.round(+saved) || 0)), m: store.get('play.muted') === '1' };   // (another sheet may have changed it)
+      face.setVolume(vol.v); face.setMuted(vol.m); volHold = performance.now() + 1000;
+    } else { vol = { v: face.volume(), m: face.muted() }; saveVolume(); }
+    volFace = face; drawVolume();
+  }
+  function changeVolume(v, m) {
+    vol = { v, m }; saveVolume();
+    if (player && volFace === player) { player.setVolume(v); player.setMuted(m); volHold = performance.now() + 1000; }
+    drawVolume();
+  }
+  function checkVolume() {
+    const now = performance.now();
+    if (!player || volFace !== player || volDragging || now < volHold || now < volCheck) return;
+    volCheck = now + 250;
+    const v = Math.round(player.volume()), m = !!player.muted();
+    if (v !== vol.v || m !== vol.m) { vol = { v, m }; saveVolume(); drawVolume(); }
+  }
+  function drawVolume() {
+    const silent = vol.m || vol.v === 0, label = silent ? 'Unmute' : 'Mute';
+    volumeButton.replaceChildren(icon(silent ? 'mute' : 'sound'));
+    volumeButton.setAttribute('aria-label', label); volumeButton.title = label;
+    if (!volDragging) volumeSlider.value = String(silent ? 0 : vol.v);
+  }
+  volumeSlider.addEventListener('pointerdown', () => {
+    volDragging = true;
+    addEventListener('pointerup', () => { volDragging = false; drawVolume(); }, { once: true, capture: true });
+  });
+  volumeSlider.addEventListener('input', () => changeVolume(+volumeSlider.value, false));   // moving it unmutes
+  volumeButton.addEventListener('click', () => { vol.m || vol.v === 0 ? changeVolume(vol.v || 50, false) : changeVolume(vol.v, true); refocus(); });
+  drawVolume();
 
   // keys stay with the page: after any click in the video or the transport, focus goes back to the view
   // (no cover over the YouTube player: its terms forbid one), so Space, arrows, the pedal and K keep working
@@ -1890,10 +2043,16 @@ screens.play = async function playScreen(name) {
     if (active && active.blur) active.blur();
     view.focus({ preventScroll: true });
   }, 0);
+  // a click in the YouTube player moves focus into it on the press, before a drag (volume, time bar) ends, and
+  // YouTube ends the drag when focus leaves it: so the keys come back only once the pointer leaves the player
+  // (the page sees pointer moves again; a drag keeps its pointer events in the player until release)
+  let leaveWait = false;
   const windowBlur = () => setTimeout(() => {
-    if (along && document.activeElement && document.activeElement.tagName === 'IFRAME' && videoPanel.contains(document.activeElement)) refocus();
+    if (along && document.activeElement && document.activeElement.tagName === 'IFRAME' && videoPanel.contains(document.activeElement)) leaveWait = true;
   }, 0);
+  const pointerBack = () => { if (leaveWait) { leaveWait = false; refocus(); } };
   addEventListener('blur', windowBlur);
+  document.addEventListener('pointermove', pointerBack, true);
   // (not the speed menu: blurring it on the click that opens it closes it at once; a choice gives focus back)
   videoPanel.addEventListener('pointerup', e => { if (!e.target.closest('select')) refocus(); });
   speedMore.addEventListener('change', () => { player?.setRate(+speedMore.value); refocus(); });
@@ -1992,7 +2151,7 @@ screens.play = async function playScreen(name) {
     playButton.replaceChildren(icon(on ? 'pause' : 'play'));
     playButton.setAttribute('aria-label', on ? 'Pause (K)' : 'Play (K)'); playButton.title = on ? 'Pause (K)' : 'Play (K)';
   }
-  const tick = () => { drawTime(); follow(); ticking = requestAnimationFrame(tick); };
+  const tick = () => { drawTime(); follow(); checkVolume(); ticking = requestAnimationFrame(tick); };
   function togglePlay() {
     if (!player) { if (along) { playQueued = !playQueued; drawPlaying(); } return; }
     if (pauseTimer) { clearTimeout(pauseTimer); pauseTimer = 0; }     // K in a pause between loop repeats
@@ -2076,6 +2235,7 @@ screens.play = async function playScreen(name) {
       if (face !== player) return;
       if (face.kind === 'file' && resumeAt > 0.5) { face.seek(resumeAt); resumeAt = 0; }
       if (face.kind === 'file' && resumePlaying) { resumePlaying = false; face.play(); }
+      readyVolume(face);
       drawSpeeds(); drawTicks(); drawTime(); drawPlaying(); showSource(); drawLoop(); sizePanel();
     },
     change: () => { drawPlaying(); drawSpeeds(); },
@@ -2176,7 +2336,7 @@ screens.play = async function playScreen(name) {
     const now = playedAt(t);
     const changed = (now && now.n) !== (lit && lit.n);
     lit = now;
-    if (changed) paintFollow(); else moveHead();
+    if (changed) { paintFollow(); if (following && !held) keepInView(); } else moveHead();
     if (!lit || !following) return;
     const place = places.get(lit.n);
     // in a lead-in (a click on a measure, a loop going round) the view stays on the measure aimed at
@@ -2185,7 +2345,7 @@ screens.play = async function playScreen(name) {
       if (same) { held = false; drawFollowButton(); }
       return;
     }
-    if (!same) { first = want.first; halfway = want.halfway; draw(); }
+    if (!same) { first = want.first; halfway = want.halfway; draw(); keepInView(); }
   }
   function released() { if (held) { held = false; drawFollowButton(); } }      // a seek: follow the music again
   function holdFollow() { if (along && canFollow && following && lit && !held) { held = true; drawFollowButton(); } }
@@ -2390,6 +2550,7 @@ screens.play = async function playScreen(name) {
 
   leave = () => {
     along = false; cancelAnimationFrame(ticking); player?.destroy(); removeEventListener('blur', windowBlur);
+    document.removeEventListener('pointermove', pointerBack, true);
     document.removeEventListener('keydown', keys, true); removeEventListener('resize', resized); refit.disconnect();
     document.removeEventListener('fullscreenchange', fsChange); document.removeEventListener('visibilitychange', wake);
     clearTimeout(hideTimer); lock?.release().catch(() => {});
