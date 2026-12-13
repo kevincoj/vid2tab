@@ -30,18 +30,36 @@ following [YouTube's Terms of Service](https://www.youtube.com/t/terms) when you
 2. Copy this line, paste it into Terminal and press Return:
 
    ```sh
-   git clone https://github.com/kevincoj/vid2tab.git ~/Vid2Tab && ~/Vid2Tab/install.sh
+   curl -fsSL https://raw.githubusercontent.com/kevincoj/vid2tab/main/get.sh | bash
    ```
 
-   If your Mac asks to install the "command line developer tools", click **Install**, wait for it to finish,
-   then paste the line again.
-3. Wait a few minutes until it says **Vid2Tab is ready**. You can close Terminal.
+3. Wait until it says **Vid2Tab is installed**; Vid2Tab then opens in a new window.
 
-Vid2Tab is now in the **Vid2Tab** folder in your home folder (in Finder: Go > Home). Vid2Tab keeps everything
-it installs (its Python included) in that folder. Running `install.sh` again is safe: it only fixes or
-adds what is missing.
+Vid2Tab is now in the **Vid2Tab** folder in your home folder (in Finder: Go > Home), and a Vid2Tab app in your
+Applications folder. Vid2Tab keeps everything it installs (its Python included) in the Vid2Tab folder.
+Running `install.sh` again is safe: it only fixes or adds what is missing.
+
+Developers: `git clone https://github.com/kevincoj/vid2tab.git ~/Vid2Tab && ~/Vid2Tab/install.sh` also works (needs git;
+if your Mac asks for the "command line developer tools", click **Install**, wait, then paste the line again);
+that copy updates with git.
 
 ## Install on Windows (once)
+
+1. Open **PowerShell**: click Start, type PowerShell, press Enter.
+2. Paste this line and press Enter:
+
+   ```powershell
+   irm https://raw.githubusercontent.com/kevincoj/vid2tab/main/get.ps1 | iex
+   ```
+
+3. A second window sets Vid2Tab up (a few minutes) and opens it in your browser.
+
+Vid2Tab is in `C:\Vid2Tab`.
+
+Vid2Tab keeps everything it installs (its Python included) in that folder: nothing is installed elsewhere on your
+PC. To remove Vid2Tab, delete the folder (move your **sheets** folder somewhere else first if you want to keep them).
+
+If PowerShell says running scripts is disabled (some work or school PCs):
 
 1. Download Vid2Tab: [github.com/kevincoj/vid2tab/archive/refs/heads/main.zip](https://github.com/kevincoj/vid2tab/archive/refs/heads/main.zip).
 2. Right-click the downloaded **vid2tab-main.zip**, choose **Extract All...**, type `C:\` as the place to extract
@@ -54,24 +72,19 @@ adds what is missing.
    PC"**: click **More info**, then **Run anyway**. A black window opens and sets Vid2Tab up (a few minutes; it
    needs the internet), then Vid2Tab opens in your browser.
 
-Vid2Tab keeps everything it installs (its Python included) in that folder: nothing is installed elsewhere on your
-PC. To remove Vid2Tab, delete the folder (move your **sheets** folder somewhere else first if you want to keep them).
-
 ## Start
 
-**On Windows:** double-click **Vid2Tab.bat** in the Vid2Tab folder. Vid2Tab opens in your browser (at
-http://127.0.0.1:8765). **Keep the black window open** while you use Vid2Tab; close it to stop Vid2Tab.
-Double-clicking it again while it runs just opens the browser page. Tip: right-click Vid2Tab.bat, choose
-**Show more options** (Windows 11), then **Send to > Desktop (create shortcut)**.
+**On Windows:** use the **Vid2Tab** shortcut on the Desktop or in the Start Menu, or double-click **Vid2Tab.bat**
+in the Vid2Tab folder. Vid2Tab opens in your browser (at http://127.0.0.1:8765). **Keep the black window open**
+while you use Vid2Tab; close it to stop Vid2Tab. Double-clicking it again while it runs just opens the browser page.
 
-**On a Mac:** double-click **Vid2Tab.command** in the Vid2Tab folder. A Terminal window opens and Vid2Tab opens in your
-browser (at http://127.0.0.1:8765). **Keep the Terminal window open** while you use Vid2Tab; close it to stop
-Vid2Tab. Double-clicking it again while it runs just opens the browser page.
+**On a Mac:** open **Vid2Tab** from Applications, Spotlight or Launchpad. Drag the app to the Dock to start it with
+one click. You can also double-click **Vid2Tab.command** in the Vid2Tab folder. A Terminal window opens and Vid2Tab
+opens in your browser (at http://127.0.0.1:8765). **Keep the Terminal window open** while you use Vid2Tab; close it
+to stop Vid2Tab. Double-clicking it again while it runs just opens the browser page.
 
-Tip: drag Vid2Tab.command to the Dock (right side, next to the Trash) to start it with one click.
-
-The first time, macOS may say it cannot check the file for malicious software. Then right-click (or
-Control-click) Vid2Tab.command, choose **Open**, then **Open** again; macOS remembers it after that.
+Only for a copy downloaded with a browser, macOS may say it cannot check the file for malicious software.
+Then right-click (or Control-click) Vid2Tab.command, choose **Open**, then **Open** again; macOS remembers it after that.
 
 ## Update
 
@@ -79,7 +92,7 @@ When a new version is out, Vid2Tab says so at the top of its page: click **Updat
 window (keep that window open), starts again, and the page comes back by itself with the result. **Not now** hides
 the note until the next version.
 
-You can also update by hand: double-click **Update Vid2Tab.command** (Mac) or **Update Vid2Tab.bat** (Windows). It gets the latest Vid2Tab, installs anything new it needs, and
+You can also update by hand: double-click **Update Vid2Tab.command** (every Mac install) or **Update Vid2Tab.bat** (Windows). It gets the latest Vid2Tab, installs anything new it needs, and
 always updates yt-dlp, the part that downloads from YouTube (YouTube changes often, so an update is the first
 thing to try when downloads stop working). Your sheets are not touched. On a Mac, if Vid2Tab was running,
 close its Terminal window and start it again afterwards. On Windows, the update closes Vid2Tab itself; start it

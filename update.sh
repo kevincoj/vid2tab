@@ -19,8 +19,12 @@ main() {
 
     fail() { printf '\n%s\n' "$*" >&2; exit 1; }
 
-    [ -d .git ] || fail "This copy of Vid2Tab was not installed with git, so it cannot update itself.
-Install it again as the README says (git clone ...), then move your \"sheets\" folder into the new copy."
+    if [ ! -d .git ]; then
+        [ -x .venv/bin/python ] || fail "Vid2Tab is not set up yet: run ./install.sh first."
+        echo "Updating Vid2Tab (your sheets are not touched) ..."
+        .venv/bin/python -m tabvid.update "$@"
+        exit $?
+    fi
 
     echo "Getting the latest Vid2Tab ..."
     before=$(git rev-parse HEAD)
