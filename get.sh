@@ -84,6 +84,17 @@ main() {
 </plist>
 PLIST
         [ $? = 0 ] || exit 1
+        if [ -f "$dir/icons/AppIcon.icns" ]; then
+            if ! (
+                mkdir -p "$app/Contents/Resources" &&
+                cp "$dir/icons/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns" &&
+                { [ ! -f "$dir/icons/Assets.car" ] || cp "$dir/icons/Assets.car" "$app/Contents/Resources/Assets.car"; } &&
+                /usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string AppIcon' "$app/Contents/Info.plist" &&
+                /usr/libexec/PlistBuddy -c 'Add :CFBundleIconName string AppIcon' "$app/Contents/Info.plist"
+            ) 2>/dev/null; then
+                printf '%s\n' 'Note: could not add the Vid2Tab icon.'
+            fi
+        fi
         # Escape the characters that have meaning inside a shell's double quotes.
         launcher_path=${dir//\\/\\\\}
         launcher_path=${launcher_path//\"/\\\"}
@@ -91,6 +102,7 @@ PLIST
         launcher_path=${launcher_path//\`/\\\`}
         printf '#!/bin/bash\nopen -a Terminal "%s/Vid2Tab.command"\n' "$launcher_path" > "$app/Contents/MacOS/Vid2Tab" || exit 1
         chmod +x "$app/Contents/MacOS/Vid2Tab" || exit 1
+        touch "$app"
     fi
 
     printf 'Vid2Tab is installed in %s.\n' "$dir"

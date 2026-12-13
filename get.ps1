@@ -74,6 +74,10 @@
             $shortcut.TargetPath = Join-Path $dir 'Vid2Tab.bat'
             $shortcut.WorkingDirectory = $dir
             $shortcut.Description = 'Start Vid2Tab'
+            $icon = Join-Path $dir 'icons\vid2tab.ico'
+            if (Test-Path -LiteralPath $icon -PathType Leaf) {
+                $shortcut.IconLocation = "$icon,0"
+            }
             $shortcut.Save()
         } catch {
             Write-Host "Note: could not create the Vid2Tab shortcut in $folder."
